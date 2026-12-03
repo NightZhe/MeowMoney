@@ -1,6 +1,6 @@
 # 喵嗚記帳 MeowMoney 隱私政策
 
-**生效日期：2026 年 8 月 8 日**
+**生效日期：2026 年 12 月 3 日**
 
 喵嗚記帳（MeowMoney，以下稱「本 App」）是一款 iOS 語音記帳應用程式。
 本頁說明本 App 如何處理你的資料。**簡短版：本 App 沒有伺服器，你的帳目只存在你自己的手機裡。**
@@ -72,7 +72,7 @@
 
 # Privacy Policy (English)
 
-**Effective date: August 8, 2026**
+**Effective date: December 3, 2026**
 
 MeowMoney is an iOS voice-driven expense tracking app. **Short version: the app has no server,
 and your records never leave your device.**
