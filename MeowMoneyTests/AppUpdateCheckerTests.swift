@@ -13,13 +13,16 @@ final class AppUpdateCheckerTests: XCTestCase {
     }
 
     func testParsesLookupResponse() {
-        let json = #"{"resultCount":1,"results":[{"version":"2.1","trackId":6801542476}]}"#
-        XCTAssertEqual(AppUpdateChecker.parseLatestVersion(from: Data(json.utf8)), "2.1")
+        let json = #"{"resultCount":1,"results":[{"version":"2.1","minimumOsVersion":"17.0","trackId":6801542476}]}"#
+        XCTAssertEqual(
+            AppUpdateChecker.parseStoreInfo(from: Data(json.utf8)),
+            .init(version: "2.1", minimumOSVersion: "17.0")
+        )
     }
 
     func testParseReturnsNilWhenNotListedOrMalformed() {
-        XCTAssertNil(AppUpdateChecker.parseLatestVersion(from: Data(#"{"resultCount":0,"results":[]}"#.utf8)))
-        XCTAssertNil(AppUpdateChecker.parseLatestVersion(from: Data("<html>".utf8)))
+        XCTAssertNil(AppUpdateChecker.parseStoreInfo(from: Data(#"{"resultCount":0,"results":[]}"#.utf8)))
+        XCTAssertNil(AppUpdateChecker.parseStoreInfo(from: Data("<html>".utf8)))
     }
 
     func testPromptsWhenNewerAndNeverPrompted() {
@@ -47,5 +50,25 @@ final class AppUpdateCheckerTests: XCTestCase {
         XCTAssertTrue(AppUpdateChecker.shouldPrompt(
             latest: "2.2", current: "2.0", lastPromptedVersion: "2.1",
             lastPromptedAt: now, now: now), "又出了更新的版本就要馬上提示")
+    }
+
+    func testDoesNotPromptWhenDeviceCannotInstallNewVersion() {
+        XCTAssertFalse(AppUpdateChecker.shouldPrompt(
+            latest: "3.0", current: "2.0", minimumOS: "18.0", deviceOS: "17.5",
+            lastPromptedVersion: nil, lastPromptedAt: nil, now: Date()), "裝不了的新版不要叫人去更新")
+        XCTAssertTrue(AppUpdateChecker.shouldPrompt(
+            latest: "3.0", current: "2.0", minimumOS: "17.0", deviceOS: "17.5",
+            lastPromptedVersion: nil, lastPromptedAt: nil, now: Date()))
+    }
+
+    func testMarkPromptedStartsSnooze() async {
+        let defaults = UserDefaults(suiteName: "AppUpdateCheckerTests-\(UUID())")!
+        let now = Date()
+        AppUpdateChecker.markPrompted("2.1", defaults: defaults, now: now)
+        XCTAssertFalse(AppUpdateChecker.shouldPrompt(
+            latest: "2.1", current: "2.0",
+            lastPromptedVersion: defaults.string(forKey: "updatePromptLastVersion"),
+            lastPromptedAt: defaults.object(forKey: "updatePromptLastDate") as? Date,
+            now: now.addingTimeInterval(60)))
     }
 }

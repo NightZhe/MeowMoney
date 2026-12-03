@@ -36,24 +36,38 @@ enum AppUpdateChecker {
             .map { Int($0.prefix { $0.isNumber }) ?? 0 }
     }
 
+    /// App Store 上目前的版本資訊。
+    struct StoreInfo: Equatable {
+        let version: String
+        /// 新版要求的最低 iOS；舊系統裝不了就不該叫使用者去更新。
+        let minimumOSVersion: String?
+    }
+
     /// 解析 iTunes lookup API 的回應；查無資料或格式不對回 nil。
-    static func parseLatestVersion(from data: Data) -> String? {
+    static func parseStoreInfo(from data: Data) -> StoreInfo? {
         struct Response: Decodable {
-            struct Result: Decodable { let version: String }
+            struct Result: Decodable {
+                let version: String
+                let minimumOsVersion: String?
+            }
             let results: [Result]
         }
-        return (try? JSONDecoder().decode(Response.self, from: data))?.results.first?.version
+        guard let first = (try? JSONDecoder().decode(Response.self, from: data))?.results.first else { return nil }
+        return StoreInfo(version: first.version, minimumOSVersion: first.minimumOsVersion)
     }
 
     /// 要不要跳提示：商店版比較新，而且這個版本沒在最近 `snoozeInterval` 內提示過。
     static func shouldPrompt(
         latest: String,
         current: String,
+        minimumOS: String? = nil,
+        deviceOS: String = "99",
         lastPromptedVersion: String?,
         lastPromptedAt: Date?,
         now: Date
     ) -> Bool {
         guard isVersion(latest, newerThan: current) else { return false }
+        if let minimumOS, isVersion(minimumOS, newerThan: deviceOS) { return false }
         guard lastPromptedVersion == latest, let lastPromptedAt else { return true }
         return now.timeIntervalSince(lastPromptedAt) >= snoozeInterval
     }
@@ -61,34 +75,51 @@ enum AppUpdateChecker {
     // MARK: - 網路與記錄
 
     /// 失敗（離線、逾時、格式變了）一律安靜回 nil：這是加分功能，不該打擾記帳。
-    static func fetchLatestVersion(session: URLSession = .shared) async -> String? {
+    static func fetchStoreInfo() async -> StoreInfo? {
         #if DEBUG
         // 模擬器測試用：啟動參數 `-MMDebugStoreVersion 9.9` 假裝商店上有 9.9。
-        if let fake = UserDefaults.standard.string(forKey: "MMDebugStoreVersion") { return fake }
+        if let fake = UserDefaults.standard.string(forKey: "MMDebugStoreVersion") {
+            return StoreInfo(version: fake, minimumOSVersion: UserDefaults.standard.string(forKey: "MMDebugStoreMinOS"))
+        }
         #endif
-        var request = URLRequest(url: lookupURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-        request.httpMethod = "GET"
-        guard let (data, response) = try? await session.data(for: request),
+        let request = URLRequest(url: lookupURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200
         else { return nil }
-        return parseLatestVersion(from: data)
+        return parseStoreInfo(from: data)
     }
 
-    private static let promptedVersionKey = "updatePrompt.lastVersion"
-    private static let promptedAtKey = "updatePrompt.lastDate"
+    private static let promptedVersionKey = "updatePromptLastVersion"
+    private static let promptedAtKey = "updatePromptLastDate"
 
-    /// 查一次，需要提示就回傳商店版號；同時記下「已提示」，讓「稍後」一天內不再跳。
-    static func versionToPrompt(defaults: UserDefaults = .standard, now: Date = Date()) async -> String? {
-        guard let latest = await fetchLatestVersion() else { return nil }
+    /// 查一次，需要提示就回傳商店版號。只查不記：真的把提示顯示出來時才呼叫 `markPrompted`，
+    /// 否則（例如當下有面板開著所以沒跳）不該把使用者算成「已經提示過」。
+    static func pendingUpdate(
+        deviceOS: String,
+        defaults: UserDefaults = .standard,
+        now: Date = Date()
+    ) async -> String? {
+        guard let info = await fetchStoreInfo() else { return nil }
+        #if DEBUG
+        // 測試用：`-MMDebugIgnoreSnooze YES` 每次回前景都當成沒提示過。
+        let ignoreSnooze = defaults.bool(forKey: "MMDebugIgnoreSnooze")
+        #else
+        let ignoreSnooze = false
+        #endif
         guard shouldPrompt(
-            latest: latest,
+            latest: info.version,
             current: currentVersion,
-            lastPromptedVersion: defaults.string(forKey: promptedVersionKey),
-            lastPromptedAt: defaults.object(forKey: promptedAtKey) as? Date,
+            minimumOS: info.minimumOSVersion,
+            deviceOS: deviceOS,
+            lastPromptedVersion: ignoreSnooze ? nil : defaults.string(forKey: promptedVersionKey),
+            lastPromptedAt: ignoreSnooze ? nil : defaults.object(forKey: promptedAtKey) as? Date,
             now: now
         ) else { return nil }
-        defaults.set(latest, forKey: promptedVersionKey)
+        return info.version
+    }
+
+    static func markPrompted(_ version: String, defaults: UserDefaults = .standard, now: Date = Date()) {
+        defaults.set(version, forKey: promptedVersionKey)
         defaults.set(now, forKey: promptedAtKey)
-        return latest
     }
 }

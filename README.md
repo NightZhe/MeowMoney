@@ -51,7 +51,7 @@
 涉及的外部服務只有兩項，都是 Apple 的：
 1. 上述第三點所說的 Apple 內建語音辨識。
 2. 每次打開 App 時，會向 Apple 的 App Store 公開查詢服務詢問本 App 目前上架的版本號，
-   用來提示你有新版本可以更新。這個查詢只帶本 App 的編號，**不包含任何帳目或個人資料**。
+   用來提示你有新版本可以更新。這個查詢只帶本 App 的編號與商店地區（台灣），**不包含任何帳目或個人資料**；如同任何網路連線，Apple 會看到你的 IP 位址。
 
 ## 六、兒童隱私
 
@@ -122,7 +122,7 @@ decline camera permission and still pick photos from your library.
 MeowMoney integrates **no third-party SDKs** of any kind. The only external services involved are
 both Apple's: the built-in speech recognition described above, and a check against Apple's public
 App Store lookup service each time you open the app, to see whether a newer version is available.
-That check sends only the app's own ID and **contains none of your entries or personal data**.
+That check sends only the app's ID and store region (Taiwan) and **contains none of your entries or personal data**; as with any network connection, Apple can see your IP address.
 
 ## 6. Children's privacy
 

@@ -36,6 +36,16 @@ struct RootTabView: View {
     @Environment(\.openURL) private var openURL
     /// 商店上比較新的版號；非 nil 時跳「有新版本」提示。
     @State private var availableUpdate: String?
+    /// 查詢還沒回來時再次回前景，不要重複發查詢（後回來的結果可能把先跳出的提示關掉）。
+    @State private var isCheckingUpdate = false
+
+    /// 目前畫面上有沒有任何 sheet／全螢幕面板開著。
+    private static var isAnyModalPresented: Bool {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .contains { $0.isKeyWindow && $0.rootViewController?.presentedViewController != nil }
+    }
 
     var body: some View {
         @Bindable var router = router
@@ -75,8 +85,20 @@ struct RootTabView: View {
         // 每次 App 回到前景都查一次（冷啟動也算）。要不要真的跳、多久跳一次，
         // 由 AppUpdateChecker 決定：按「稍後」同一版一天內不再打擾。
         .onChange(of: scenePhase, initial: true) { _, phase in
-            guard phase == .active, availableUpdate == nil else { return }
-            Task { availableUpdate = await AppUpdateChecker.versionToPrompt() }
+            guard phase == .active, availableUpdate == nil, !isCheckingUpdate else { return }
+            isCheckingUpdate = true
+            Task {
+                defer { isCheckingUpdate = false }
+                guard let version = await AppUpdateChecker.pendingUpdate(
+                    deviceOS: UIDevice.current.systemVersion
+                ) else { return }
+                // 有記帳面板／照片／任何 sheet 開著時不跳：在最外層跳 alert 會把那個 sheet
+                // 整個關掉，草稿跟著不見（小q 2026-12-04 驗收重現）。這次就先不提示、
+                // 也不記成「已提示」，下次回前景再試。
+                guard !Self.isAnyModalPresented else { return }
+                AppUpdateChecker.markPrompted(version)
+                availableUpdate = version
+            }
         }
         .alert(
             "有新版本 \(availableUpdate ?? "")",
