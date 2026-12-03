@@ -48,7 +48,10 @@
 ## 五、第三方服務
 
 本 App **未整合任何第三方 SDK**，包含但不限於廣告、分析、當機回報、社群登入服務。
-唯一涉及的外部服務是上述第三點所說的 Apple 內建語音辨識。
+涉及的外部服務只有兩項，都是 Apple 的：
+1. 上述第三點所說的 Apple 內建語音辨識。
+2. 每次打開 App 時，會向 Apple 的 App Store 公開查詢服務詢問本 App 目前上架的版本號，
+   用來提示你有新版本可以更新。這個查詢只帶本 App 的編號，**不包含任何帳目或個人資料**。
 
 ## 六、兒童隱私
 
@@ -116,8 +119,10 @@ decline camera permission and still pick photos from your library.
 
 ## 5. Third-party services
 
-MeowMoney integrates **no third-party SDKs** of any kind. The only external service involved is
-Apple's built-in speech recognition described above.
+MeowMoney integrates **no third-party SDKs** of any kind. The only external services involved are
+both Apple's: the built-in speech recognition described above, and a check against Apple's public
+App Store lookup service each time you open the app, to see whether a newer version is available.
+That check sends only the app's own ID and **contains none of your entries or personal data**.
 
 ## 6. Children's privacy
 

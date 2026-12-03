@@ -32,6 +32,10 @@ struct RootTabView: View {
 
     @State private var router = TabRouter()
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    /// 商店上比較新的版號；非 nil 時跳「有新版本」提示。
+    @State private var availableUpdate: String?
 
     var body: some View {
         @Bindable var router = router
@@ -68,6 +72,24 @@ struct RootTabView: View {
             }
         }
         .environment(router)
+        // 每次 App 回到前景都查一次（冷啟動也算）。要不要真的跳、多久跳一次，
+        // 由 AppUpdateChecker 決定：按「稍後」同一版一天內不再打擾。
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            guard phase == .active, availableUpdate == nil else { return }
+            Task { availableUpdate = await AppUpdateChecker.versionToPrompt() }
+        }
+        .alert(
+            "有新版本 \(availableUpdate ?? "")",
+            isPresented: Binding(
+                get: { availableUpdate != nil },
+                set: { if !$0 { availableUpdate = nil } }
+            )
+        ) {
+            Button("稍後", role: .cancel) {}
+            Button("更新") { openURL(AppUpdateChecker.storeURL) }
+        } message: {
+            Text("更新到最新版就能用到新功能，帳目資料都會保留。")
+        }
     }
 
     private var tabBar: some View {
