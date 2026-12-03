@@ -62,6 +62,7 @@ struct EntrySheet: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var recognizer = SpeechRecognizer()
     @State private var stage: Stage = .listening
@@ -940,6 +941,7 @@ struct EntrySheet: View {
                         showPhotoSourceDialog = true
                     }
                     photoActionButton("移除", systemImage: "trash", role: .destructive) {
+                        photoLoadFailed = false
                         withAnimation(MM.softPop) { draft.photo = nil }
                     }
                 }
@@ -1017,8 +1019,9 @@ struct EntrySheet: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(role: role, action: action) {
+            // 最大 AX 字級時文字會把兩顆鈕擠成直排，改只留圖示（accessibilityLabel 仍念文字）。
             Label(title, systemImage: systemImage)
-                .labelStyle(.titleAndIcon)
+                .labelStyle(dynamicTypeSize.isAccessibilitySize ? AnyLabelStyle(.iconOnly) : AnyLabelStyle(.titleAndIcon))
                 .font(MM.font(14, .semibold, relativeTo: .subheadline))
                 .foregroundStyle(role == .destructive ? MM.expense : MM.textSecondary)
                 .padding(.horizontal, 12)
@@ -1026,6 +1029,7 @@ struct EntrySheet: View {
                 .background(Capsule().fill(MM.surfaceTrack))
         }
         .squishy()
+        .accessibilityLabel(title)
     }
 
     /// 壓縮在背景做（原圖可能幾十 MB），結果回主執行緒寫進草稿。
@@ -1151,4 +1155,11 @@ struct CameraPicker: UIViewControllerRepresentable {
             onFinish(nil)
         }
     }
+}
+
+/// `labelStyle` 不能直接用三元運算子選兩種不同型別的 style，包一層型別抹除。
+struct AnyLabelStyle: LabelStyle {
+    private let make: (Configuration) -> AnyView
+    init<S: LabelStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
+    func makeBody(configuration: Configuration) -> some View { make(configuration) }
 }

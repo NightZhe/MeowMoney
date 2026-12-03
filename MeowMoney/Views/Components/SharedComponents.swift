@@ -77,7 +77,7 @@ struct ExpenseRow: View {
                         .contentShape(Rectangle())
                 }
                 .squishy()
-                .accessibilityLabel("查看照片")
+                .accessibilityLabel("查看\(expense.displayTitle)的照片")
                 .accessibilityHint("用下方面板開啟這筆帳的照片")
             }
         }

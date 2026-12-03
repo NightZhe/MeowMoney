@@ -22,9 +22,9 @@ struct ExpensePhotoThumbnail: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: MM.R.sm, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: MM.R.sm, style: .continuous)
                 .strokeBorder(MM.hairline, lineWidth: 1)
         )
     }
