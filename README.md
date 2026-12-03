@@ -1,6 +1,6 @@
 # 喵嗚記帳 MeowMoney 隱私政策
 
-**生效日期：2026 年 8 月 8 日**
+**生效日期：2026 年 12 月 3 日**
 
 喵嗚記帳（MeowMoney，以下稱「本 App」）是一款 iOS 語音記帳應用程式。
 本頁說明本 App 如何處理你的資料。**簡短版：本 App 沒有伺服器，你的帳目只存在你自己的手機裡。**
@@ -16,7 +16,7 @@
 
 ## 二、帳目資料的儲存方式
 
-1. 你建立的每一筆帳目（金額、分類、備註、日期）都**儲存在你裝置本機的資料庫**中，
+1. 你建立的每一筆帳目（金額、分類、備註、日期，以及你選擇附上的照片）都**儲存在你裝置本機的資料庫**中，
    **開發者無法存取，也不會上傳到任何伺服器**。
 2. 這些資料只會隨著 iOS 系統的裝置備份機制（iCloud 備份或電腦備份）一併備份，
    該備份由 Apple 與你自己控管，開發者無法讀取。
@@ -36,25 +36,37 @@
 5. 你可以拒絕這兩項權限。拒絕後語音記帳功能無法使用，但你仍然可以用打字方式記帳，
    帳本與統計功能完全不受影響。
 
-## 四、第三方服務
+## 四、相機與相簿（帳目照片）
+
+1. 你可以替一筆帳目附上一張照片（例如收據或買的東西）。拍照時本 App 會請求**相機**權限；
+   從相簿挑選則使用 iOS 系統的照片挑選器，**本 App 只拿得到你選的那一張，看不到你的其他照片**，
+   因此不需要相簿權限。
+2. 照片會先壓縮成適合手機檢視的大小再存起來，**原始照片中的拍攝地點等附加資訊（EXIF）不會被保留**。
+3. 照片與帳目一樣**只儲存在你裝置本機**，不會上傳到任何伺服器；刪除該筆帳目或移除照片，照片即一併刪除。
+4. 你可以拒絕相機權限，仍可從相簿挑選照片，其他功能完全不受影響。
+
+## 五、第三方服務
 
 本 App **未整合任何第三方 SDK**，包含但不限於廣告、分析、當機回報、社群登入服務。
-唯一涉及的外部服務是上述第三點所說的 Apple 內建語音辨識。
+涉及的外部服務只有兩項，都是 Apple 的：
+1. 上述第三點所說的 Apple 內建語音辨識。
+2. 每次打開 App 時，會向 Apple 的 App Store 公開查詢服務詢問本 App 目前上架的版本號，
+   用來提示你有新版本可以更新。這個查詢只帶本 App 的編號與商店地區（台灣），**不包含任何帳目或個人資料**；如同任何網路連線，Apple 會看到你的 IP 位址。
 
-## 五、兒童隱私
+## 六、兒童隱私
 
 本 App 不會蒐集任何個人資料，因此也不會蒐集兒童的個人資料。
 
-## 六、你的權利
+## 七、你的權利
 
 由於開發者不持有你的任何資料，因此沒有可供查詢、更正或匯出的個人資料。
 你對資料擁有完全控制權：在 App 內刪除帳目，或刪除 App 以清除全部資料。
 
-## 七、政策變更
+## 八、政策變更
 
 本政策如有修改，會更新本頁內容與頁首的生效日期。
 
-## 八、聯絡方式
+## 九、聯絡方式
 
 對本政策有任何疑問，請至本專案的 GitHub Issues 提出：
 <https://github.com/NightZhe/MeowMoney/issues>
@@ -63,7 +75,7 @@
 
 # Privacy Policy (English)
 
-**Effective date: August 8, 2026**
+**Effective date: December 3, 2026**
 
 MeowMoney is an iOS voice-driven expense tracking app. **Short version: the app has no server,
 and your records never leave your device.**
@@ -75,7 +87,7 @@ analytics SDKs. The developer cannot see, retrieve, or reconstruct any of your d
 
 ## 2. How your records are stored
 
-Every entry you create (amount, category, note, date) is stored **in a local database on your
+Every entry you create (amount, category, note, date, and any photo you attach) is stored **in a local database on your
 device**. The developer has no access to it, and it is never uploaded to any server. The data is
 included in your iOS device backup (iCloud or computer), which is controlled by you and Apple and
 cannot be read by the developer. Deleting the app removes all local data.
@@ -95,25 +107,37 @@ falls back to Apple's servers when on-device recognition is unavailable for your
 You may decline both permissions. Voice entry will then be unavailable, but you can still add
 entries by typing, and the ledger and statistics features are unaffected.
 
-## 4. Third-party services
+## 4. Camera and photos (entry photos)
 
-MeowMoney integrates **no third-party SDKs** of any kind. The only external service involved is
-Apple's built-in speech recognition described above.
+You can attach one photo to an entry, such as a receipt or the item you bought. Taking a photo
+requests **camera** permission. Choosing from your library uses the iOS system photo picker, so
+**the app only receives the single photo you pick and cannot see the rest of your library**; no
+photo library permission is needed. Photos are resized before saving, and **embedded metadata such
+as the location where the photo was taken (EXIF) is not kept**. Photos are stored only on your
+device, like your entries, and are deleted when you remove the photo or delete the entry. You may
+decline camera permission and still pick photos from your library.
 
-## 5. Children's privacy
+## 5. Third-party services
+
+MeowMoney integrates **no third-party SDKs** of any kind. The only external services involved are
+both Apple's: the built-in speech recognition described above, and a check against Apple's public
+App Store lookup service each time you open the app, to see whether a newer version is available.
+That check sends only the app's ID and store region (Taiwan) and **contains none of your entries or personal data**; as with any network connection, Apple can see your IP address.
+
+## 6. Children's privacy
 
 MeowMoney collects no personal data, and therefore collects no personal data from children.
 
-## 6. Your rights
+## 7. Your rights
 
 Because the developer holds none of your data, there is nothing to request, correct, or export.
 You have full control: delete entries in the app, or delete the app to erase everything.
 
-## 7. Changes to this policy
+## 8. Changes to this policy
 
 Changes will be published on this page along with an updated effective date.
 
-## 8. Contact
+## 9. Contact
 
 Questions about this policy can be raised via GitHub Issues:
 <https://github.com/NightZhe/MeowMoney/issues>

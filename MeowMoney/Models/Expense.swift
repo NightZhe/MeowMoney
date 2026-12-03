@@ -12,6 +12,12 @@ final class Expense {
     /// 語音原文，之後要調整解析規則時可以回頭看使用者實際怎麼說。
     var transcript: String = ""
     var createdAt: Date = Date()
+    /// 附加照片（已壓到長邊 2048、JPEG），每筆最多一張。大檔交給 SwiftData 存外部檔案，
+    /// 不塞進資料庫本體。nil = 沒有照片。只存在本機，不上傳任何地方。
+    @Attribute(.externalStorage) var photoData: Data? = nil
+    /// 列表用的小縮圖（長邊約 180px）。跟 `photoData` 一起寫、一起清，
+    /// 列表捲動時才不必每列都解碼一張大圖。
+    var photoThumbnailData: Data? = nil
 
     init(
         amount: Decimal,
@@ -33,6 +39,14 @@ final class Expense {
     var category: ExpenseCategory {
         get { ExpenseCategory(rawValue: categoryRaw) ?? .other }
         set { categoryRaw = newValue.rawValue }
+    }
+
+    var hasPhoto: Bool { photoData != nil }
+
+    /// 照片與縮圖一起換／一起清，避免兩者對不上。
+    func setPhoto(_ photo: ProcessedPhoto?) {
+        photoData = photo?.fullData
+        photoThumbnailData = photo?.thumbnailData
     }
 
     /// 帶正負號的金額，做加總用。

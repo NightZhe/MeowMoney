@@ -288,11 +288,12 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "喵嗚記帳";
+				INFOPLIST_KEY_NSCameraUsageDescription = "拍下收據或買的東西，附在這筆帳後面。照片只存在你的手機裡，不會上傳。";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "聽你說一句話就幫你記好帳。錄到的聲音只用來辨識這一筆，不會儲存、也不會留下錄音檔。";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "把你說的話轉成金額與分類。在支援的裝置上，辨識完全在你的手機裡完成。";
@@ -319,11 +320,12 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "喵嗚記帳";
+				INFOPLIST_KEY_NSCameraUsageDescription = "拍下收據或買的東西，附在這筆帳後面。照片只存在你的手機裡，不會上傳。";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "聽你說一句話就幫你記好帳。錄到的聲音只用來辨識這一筆，不會儲存、也不會留下錄音檔。";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "把你說的話轉成金額與分類。在支援的裝置上，辨識完全在你的手機裡完成。";
@@ -349,7 +351,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.nightzhe.meowmoney.tests;
@@ -365,7 +367,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.nightzhe.meowmoney.tests;

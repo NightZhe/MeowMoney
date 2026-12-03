@@ -55,6 +55,8 @@ xcodebuild test -project MeowMoney.xcodeproj -scheme MeowMoney -destination 'pla
 | `MeowMoney/Services/ChineseNumberParser.swift` | 中文數字轉數值（含台灣口語省略說法） |
 | `MeowMoney/Services/ExpenseParser.swift` | 一句話 → 金額／分類／備註／日期／收支 |
 | `MeowMoney/Services/SpeechRecognizer.swift` | zh-TW 即時語音辨識，停頓 1.6 秒自動收工 |
+| `MeowMoney/Services/PhotoProcessor.swift` | 帳目照片壓縮：長邊 2048／縮圖 180，套 EXIF 方向、去掉 GPS 等附加資訊 |
+| `MeowMoney/Services/AppUpdateChecker.swift` | 打開 App 時查 App Store 版號，比較新且裝得上就提示更新；有面板開著時不跳 |
 | `MeowMoney/Views/HomeView.swift` | 首頁：今日花費、大麥克風按鈕、最近的帳 |
 | `MeowMoney/Views/EntrySheet.swift` | 語音／手動新增的確認編輯面板 |
 | `MeowMoney/Views/RecordsView.swift` | 帳本：依日期分組、左滑刪除 |

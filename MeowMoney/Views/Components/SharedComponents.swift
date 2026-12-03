@@ -56,7 +56,76 @@ struct ExpenseRow: View {
     /// （階段2-3規格 §1.4）——`showDetail` 先關，這個才開。
     @State private var editingExpense: Expense?
 
+    /// 點縮圖開大圖。跟 `showDetail` 是兩個獨立入口：點列本體看詳情、點縮圖看照片。
+    @State private var showPhoto = false
+
     var body: some View {
+        // 列本體與縮圖是兩顆各自獨立的按鈕（不能把縮圖按鈕塞進列按鈕的 label 裡，
+        // 巢狀 Button 只有外層吃得到點擊）。卡片外觀與 context menu 掛在外層 HStack。
+        HStack(spacing: 0) {
+            mainButton
+            if let thumbnail = expense.photoThumbnailData {
+                Button {
+                    showPhoto = true
+                } label: {
+                    ExpensePhotoThumbnail(thumbnailData: thumbnail)
+                        // 視覺 40pt，觸控區撐到 44pt 以上（HIG）。
+                        .padding(.leading, 10)
+                        .padding(.trailing, 14)
+                        .frame(minHeight: 44)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .squishy()
+                .accessibilityLabel("查看\(expense.displayTitle)的照片")
+                .accessibilityHint("用下方面板開啟這筆帳的照片")
+            }
+        }
+        // 分組容器（外層 mmCard）才是視覺邊界，這裡不再各自套殼
+        // （材質版視覺規格 §2.2）。
+        .mmListItem(padding: 0)
+        .contextMenu {
+            if allowsContextMenu {
+                Button {
+                    copyNote()
+                } label: {
+                    Label("複製備註", systemImage: "doc.on.doc")
+                }
+                Button(role: .destructive) {
+                    confirmingDelete = true
+                } label: {
+                    Label("刪除", systemImage: "trash")
+                }
+            }
+        }
+        .confirmationDialog(
+            "確定要刪除這筆帳嗎？",
+            isPresented: $confirmingDelete,
+            titleVisibility: .visible
+        ) {
+            Button("刪除", role: .destructive) {
+                context.delete(expense)
+                try? context.save()
+            }
+            Button("取消", role: .cancel) {}
+        }
+        .sheet(isPresented: $showDetail) {
+            ExpenseDetailSheet(expense: expense, onRequestEdit: { expense in
+                showDetail = false
+                editingExpense = expense
+            })
+        }
+        .sheet(item: $editingExpense) { expense in
+            EntrySheet(mode: .edit(expense))
+        }
+        .sheet(isPresented: $showPhoto) {
+            if let photo = expense.photoData {
+                PhotoViewerSheet(photoData: photo, title: "\(expense.displayTitle)的照片")
+            }
+        }
+    }
+
+    private var mainButton: some View {
         Button {
             showDetail = true
         } label: {
@@ -109,52 +178,18 @@ struct ExpenseRow: View {
                     .foregroundStyle(expense.isIncome ? MM.income : MM.expense)
             }
             .padding(.vertical, 10)
-            .padding(.horizontal, 14)
-            // 分組容器（外層 mmCard）才是視覺邊界，這裡不再各自套殼
-            // （材質版視覺規格 §2.2）。
-            .mmListItem(padding: 0)
+            .padding(.leading, 14)
+            // 有縮圖時右側留白交給縮圖按鈕，沒縮圖時維持原本的 14。
+            .padding(.trailing, expense.photoThumbnailData == nil ? 14 : 0)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .squishy()
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
-            "\(expense.displayTitle)，\(expense.category.title)，\(Money.signed(expense.amount, isIncome: expense.isIncome)) 元"
+            "\(expense.displayTitle)，\(expense.category.title)，\(Money.signed(expense.amount, isIncome: expense.isIncome)) 元\(expense.hasPhoto ? "，有照片" : "")"
         )
         .accessibilityHint("點兩下查看完整內容")
-        .contextMenu {
-            if allowsContextMenu {
-                Button {
-                    copyNote()
-                } label: {
-                    Label("複製備註", systemImage: "doc.on.doc")
-                }
-                Button(role: .destructive) {
-                    confirmingDelete = true
-                } label: {
-                    Label("刪除", systemImage: "trash")
-                }
-            }
-        }
-        .confirmationDialog(
-            "確定要刪除這筆帳嗎？",
-            isPresented: $confirmingDelete,
-            titleVisibility: .visible
-        ) {
-            Button("刪除", role: .destructive) {
-                context.delete(expense)
-                try? context.save()
-            }
-            Button("取消", role: .cancel) {}
-        }
-        .sheet(isPresented: $showDetail) {
-            ExpenseDetailSheet(expense: expense, onRequestEdit: { expense in
-                showDetail = false
-                editingExpense = expense
-            })
-        }
-        .sheet(item: $editingExpense) { expense in
-            EntrySheet(mode: .edit(expense))
-        }
     }
 
     private func copyNote() {
