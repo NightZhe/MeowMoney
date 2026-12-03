@@ -3,6 +3,7 @@ import SwiftData
 import UIKit
 import Speech
 import AVFoundation
+import PhotosUI
 
 /// 可編輯的一筆帳（尚未寫入資料庫）。
 struct EntryDraft {
@@ -12,6 +13,8 @@ struct EntryDraft {
     var date: Date = Date()
     var isIncome: Bool = false
     var transcript: String = ""
+    /// 附加照片（已壓縮）。nil = 沒照片。
+    var photo: ProcessedPhoto?
 
     var amount: Decimal? {
         let cleaned = amountText.replacingOccurrences(of: ",", with: "")
@@ -39,6 +42,9 @@ struct EntryDraft {
         date = expense.date
         isIncome = expense.isIncome
         transcript = expense.transcript
+        if let full = expense.photoData, let thumb = expense.photoThumbnailData {
+            photo = ProcessedPhoto(fullData: full, thumbnailData: thumb)
+        }
     }
 }
 
@@ -56,6 +62,7 @@ struct EntrySheet: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var recognizer = SpeechRecognizer()
     @State private var stage: Stage = .listening
@@ -90,6 +97,15 @@ struct EntrySheet: View {
     @State private var editingCardIndex: Int? = nil
     /// 批次存檔完成後，`savedView` 要顯示「共 N 筆」；nil 代表這次是單筆存檔。
     @State private var savedMultiCount: Int? = nil
+
+    // MARK: 照片
+    @State private var showPhotoSourceDialog = false
+    @State private var showPhotoLibrary = false
+    @State private var showCamera = false
+    @State private var showPhotoViewer = false
+    @State private var pickedPhotoItem: PhotosPickerItem?
+    @State private var isProcessingPhoto = false
+    @State private var photoLoadFailed = false
 
     var body: some View {
         ZStack {
@@ -421,6 +437,11 @@ struct EntrySheet: View {
                         SectionHeader(text: "日期")
                         dateField
                     }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        SectionHeader(text: "照片")
+                        photoField
+                    }
                 }
                 .padding(.horizontal, 22)
                 .padding(.top, 18)
@@ -652,6 +673,7 @@ struct EntrySheet: View {
                 isIncome: entryDraft.isIncome,
                 transcript: entryDraft.transcript
             )
+            expense.setPhoto(entryDraft.photo)
             context.insert(expense)
         }
         try? context.save()
@@ -898,6 +920,136 @@ struct EntrySheet: View {
         save()
     }
 
+    // MARK: - 照片欄
+
+    @ViewBuilder
+    private var photoField: some View {
+        Group {
+            if let photo = draft.photo {
+                HStack(spacing: 14) {
+                    Button {
+                        showPhotoViewer = true
+                    } label: {
+                        ExpensePhotoThumbnail(thumbnailData: photo.thumbnailData, size: 72)
+                    }
+                    .squishy()
+                    .accessibilityLabel("查看照片")
+
+                    Spacer(minLength: 0)
+
+                    photoActionButton("換一張", systemImage: "arrow.triangle.2.circlepath") {
+                        showPhotoSourceDialog = true
+                    }
+                    photoActionButton("移除", systemImage: "trash", role: .destructive) {
+                        photoLoadFailed = false
+                        withAnimation(MM.softPop) { draft.photo = nil }
+                    }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: MM.R.md, style: .continuous).fill(MM.surfaceCard))
+            } else {
+                Button {
+                    showPhotoSourceDialog = true
+                } label: {
+                    HStack(spacing: 10) {
+                        if isProcessingPhoto {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "photo.badge.plus")
+                                .font(.system(size: 17, weight: .semibold))
+                        }
+                        Text(isProcessingPhoto ? "處理照片中…" : "加照片（收據、商品都可以）")
+                            .font(MM.font(16, .medium, relativeTo: .body))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(MM.textSecondary)
+                    .padding(14)
+                    .frame(minHeight: 44)
+                    .background(RoundedRectangle(cornerRadius: MM.R.md, style: .continuous).fill(MM.surfaceCard))
+                    .contentShape(Rectangle())
+                }
+                .squishy()
+                .disabled(isProcessingPhoto)
+                .accessibilityLabel("加照片")
+            }
+
+            if photoLoadFailed {
+                Text("這張照片讀不出來，換一張試試")
+                    .font(MM.font(13, .medium, relativeTo: .footnote))
+                    .foregroundStyle(MM.warning)
+            }
+        }
+        .confirmationDialog("加照片", isPresented: $showPhotoSourceDialog, titleVisibility: .hidden) {
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                Button("拍照") { showCamera = true }
+            }
+            Button("從相簿選") { showPhotoLibrary = true }
+            Button("取消", role: .cancel) {}
+        }
+        .photosPicker(isPresented: $showPhotoLibrary, selection: $pickedPhotoItem, matching: .images)
+        .onChange(of: pickedPhotoItem) { _, item in
+            guard let item else { return }
+            pickedPhotoItem = nil
+            Task {
+                isProcessingPhoto = true
+                let data = try? await item.loadTransferable(type: Data.self)
+                await applyPickedPhoto(data)
+            }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { image in
+                showCamera = false
+                guard let image else { return }
+                isProcessingPhoto = true
+                Task { await applyPickedPhoto(image.jpegData(compressionQuality: 0.9)) }
+            }
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showPhotoViewer) {
+            if let photo = draft.photo {
+                PhotoViewerSheet(photoData: photo.fullData)
+            }
+        }
+    }
+
+    private func photoActionButton(
+        _ title: String,
+        systemImage: String,
+        role: ButtonRole? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(role: role, action: action) {
+            // 最大 AX 字級時文字會把兩顆鈕擠成直排，改只留圖示（accessibilityLabel 仍念文字）。
+            Label(title, systemImage: systemImage)
+                .labelStyle(dynamicTypeSize.isAccessibilitySize ? AnyLabelStyle(.iconOnly) : AnyLabelStyle(.titleAndIcon))
+                .font(MM.font(14, .semibold, relativeTo: .subheadline))
+                .foregroundStyle(role == .destructive ? MM.expense : MM.textSecondary)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(Capsule().fill(MM.surfaceTrack))
+        }
+        .squishy()
+        .accessibilityLabel(title)
+    }
+
+    /// 壓縮在背景做（原圖可能幾十 MB），結果回主執行緒寫進草稿。
+    @MainActor
+    private func applyPickedPhoto(_ data: Data?) async {
+        let processed: ProcessedPhoto?
+        if let data {
+            processed = await Task.detached(priority: .userInitiated) {
+                PhotoProcessor.process(data)
+            }.value
+        } else {
+            processed = nil
+        }
+        isProcessingPhoto = false
+        photoLoadFailed = processed == nil
+        if let processed {
+            withAnimation(MM.softPop) { draft.photo = processed }
+        }
+    }
+
     private func save() {
         guard let amount = draft.amount else { return }
         switch mode {
@@ -910,6 +1062,7 @@ struct EntrySheet: View {
                 isIncome: draft.isIncome,
                 transcript: draft.transcript
             )
+            expense.setPhoto(draft.photo)
             context.insert(expense)
         case .edit(let expense):
             // 寫回既有 Expense，不新建。`transcript` 不動——原話永遠不動，
@@ -919,6 +1072,10 @@ struct EntrySheet: View {
             expense.note = draft.note
             expense.date = draft.date
             expense.isIncome = draft.isIncome
+            // 照片沒動就不重寫，免得每次「更新」都把外部檔案重存一次。
+            if expense.photoData != draft.photo?.fullData {
+                expense.setPhoto(draft.photo)
+            }
         }
         try? context.save()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -962,4 +1119,47 @@ struct EntrySheet: View {
             EntrySheet(mode: .manual)
         }
         .modelContainer(PreviewData.container)
+}
+
+
+// MARK: - 相機
+
+/// SwiftUI 沒有原生的拍照元件，包一層 `UIImagePickerController`。
+/// 回傳 nil 代表使用者取消。
+struct CameraPicker: UIViewControllerRepresentable {
+    var onFinish: (UIImage?) -> Void
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(onFinish: onFinish) }
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let onFinish: (UIImage?) -> Void
+        init(onFinish: @escaping (UIImage?) -> Void) { self.onFinish = onFinish }
+
+        func imagePickerController(
+            _ picker: UIImagePickerController,
+            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+        ) {
+            onFinish(info[.originalImage] as? UIImage)
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            onFinish(nil)
+        }
+    }
+}
+
+/// `labelStyle` 不能直接用三元運算子選兩種不同型別的 style，包一層型別抹除。
+struct AnyLabelStyle: LabelStyle {
+    private let make: (Configuration) -> AnyView
+    init<S: LabelStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
+    func makeBody(configuration: Configuration) -> some View { make(configuration) }
 }
