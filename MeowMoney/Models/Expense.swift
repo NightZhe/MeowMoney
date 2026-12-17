@@ -13,13 +13,27 @@ final class Expense {
     var transcript: String = ""
     var createdAt: Date = Date()
 
+    // MARK: 外幣原額（2026-12 加入；皆為選填，既有資料遷移後維持 nil）
+    // 基準是台幣時三者皆 nil；基準是外幣（目前只有韓元）時三者同時有值。
+    // `amount` 永遠是台幣整數元，統計一律用它。
+
+    /// 使用者輸入的外幣原額，例：8000（韓元）。
+    var originalAmount: Decimal?
+    /// 外幣的 ISO 代碼，例："KRW"。
+    var originalCurrencyCode: String?
+    /// 存檔當時的匯率：1 單位外幣 = 多少台幣。編輯舊帳時用這個，不是今天的匯率。
+    var exchangeRate: Decimal?
+
     init(
         amount: Decimal,
         category: ExpenseCategory,
         note: String = "",
         date: Date = Date(),
         isIncome: Bool = false,
-        transcript: String = ""
+        transcript: String = "",
+        originalAmount: Decimal? = nil,
+        originalCurrencyCode: String? = nil,
+        exchangeRate: Decimal? = nil
     ) {
         self.amount = amount
         self.categoryRaw = category.rawValue
@@ -28,6 +42,14 @@ final class Expense {
         self.isIncome = isIncome
         self.transcript = transcript
         self.createdAt = Date()
+        self.originalAmount = originalAmount
+        self.originalCurrencyCode = originalCurrencyCode
+        self.exchangeRate = exchangeRate
+    }
+
+    /// 原額的幣別；沒有原額或代碼不認得時為 nil。
+    var originalCurrency: Currency? {
+        originalCurrencyCode.flatMap { Currency(code: $0) }
     }
 
     var category: ExpenseCategory {

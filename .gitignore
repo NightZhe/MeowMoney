@@ -30,3 +30,6 @@ ExportOptions.plist
 build-archive/
 build-export/
 REVIEW-REPLY.md
+
+# 小b 工作筆記（介面說明等），不進版控
+.work/

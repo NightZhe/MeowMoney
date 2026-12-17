@@ -15,6 +15,23 @@ enum Money {
         return f.string(from: value as NSDecimalNumber) ?? "0"
     }
 
+    /// 指定幣別的數字（無符號）。台幣沿用 `string(_:)`；其他幣別依幣別小數位，
+    /// 固定 en_US 千分位，才能和 `CurrencyAmountInput` 的解析互通。例：8000 KRW -> "8,000"
+    static func string(_ value: Decimal, in currency: Currency) -> String {
+        if currency == .twd { return string(value) }
+        let f = NumberFormatter()
+        f.locale = Locale(identifier: "en_US")
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = currency.fractionDigits
+        f.minimumFractionDigits = 0
+        return f.string(from: value as NSDecimalNumber) ?? "0"
+    }
+
+    /// 帶幣別符號。例：₩8,000、NT$195
+    static func symbolString(_ value: Decimal, in currency: Currency) -> String {
+        currency.symbol + string(value, in: currency)
+    }
+
     static func signed(_ value: Decimal, isIncome: Bool) -> String {
         (isIncome ? "+" : "-") + string(value)
     }
