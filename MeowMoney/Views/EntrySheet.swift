@@ -72,7 +72,7 @@ struct EntrySheet: View {
     @State private var typedText: String = ""
     @State private var detent: PresentationDetent = .medium
     @State private var showDatePicker = false
-    @FocusState private var amountFocused: Bool
+    @State private var amountFocused = false
     /// ③ 完全聽不懂：解析不出金額時，在 editingView 頂部提示「用鍵盤補上」。
     /// 只在語音／打字辨識結果本身沒有金額時觸發（`.manual`／`.edit` 都不該顯示這個）；
     /// 一旦使用者開始輸入金額（哪怕金額還無效）就收掉，不用等到金額有效才消失

@@ -131,11 +131,6 @@ struct ExpenseDetailSheet: View {
             Text(expense.date.formatted(.dateTime.year().month().day().hour().minute().locale(Locale(identifier: "zh_TW"))))
                 .font(MM.font(13, .medium, relativeTo: .footnote))
                 .foregroundStyle(MM.textSecondary)
-
-            if foreignOriginal != nil, RateAttributionLink.isEnabled {
-                // 這個畫面顯示了來自匯率服務的數字，依服務條款要標示來源。
-                RateAttributionLink()
-            }
         }
     }
 

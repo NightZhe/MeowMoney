@@ -7,7 +7,7 @@ import UIKit
 struct CurrencyAmountCard: View {
     @Binding var input: CurrencyAmountInput
     let isIncome: Bool
-    var focus: FocusState<Bool>.Binding
+    @Binding var focus: Bool
 
     @Environment(ExchangeRateStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -22,16 +22,6 @@ struct CurrencyAmountCard: View {
     @State private var refreshFailed = false
     /// 相對日期（今天／昨天）用；回前景時重算。
     @State private var now = Date()
-    /// TextField 專用的文字鏡像。直接用「get／set 轉換過的 Binding」時，
-    /// TextField 不會把轉換後的字（例如補上千分位）寫回畫面，所以改用本地 State＋onChange。
-    @State private var fieldText: String
-
-    init(input: Binding<CurrencyAmountInput>, isIncome: Bool, focus: FocusState<Bool>.Binding) {
-        _input = input
-        self.isIncome = isIncome
-        self.focus = focus
-        _fieldText = State(initialValue: input.wrappedValue.displayText)
-    }
 
     private enum Metric {
         static let labelToAmount: CGFloat = 10
@@ -46,6 +36,7 @@ struct CurrencyAmountCard: View {
         static let revealDuration = 0.18
         static let reduceMotionFade = 0.12
         static let caretRoom: CGFloat = 4
+        static let minTouch: CGFloat = 44
     }
 
     private enum LayoutState: Equatable { case plain, info, failure }
@@ -176,42 +167,40 @@ struct CurrencyAmountCard: View {
                 .accessibilityHidden(true)
                 .overlay { amountField }
         }
-        .frame(maxWidth: .infinity)
+        // 整列（至少 44pt 高、全寬）都能點進輸入；空白時也一樣。
+        .frame(maxWidth: .infinity, minHeight: Metric.minTouch)
+        // 點擊區放在「背景」而不是蓋在整列上：輸入框本身要自己接到點擊，才能在數字中間放游標。
+        .background {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { focus = true }
+        }
     }
 
     private var amountField: some View {
-        TextField("0", text: $fieldText)
-                .font(MM.font(44, .heavy, relativeTo: .largeTitle))
-                .foregroundStyle(isIncome ? MM.income : MM.textPrimary)
-                .keyboardType(.decimalPad)
-                .multilineTextAlignment(.center)
-                .lineLimit(1)
-                .minimumScaleFactor(0.4)
-                .focused(focus)
-                .onChange(of: fieldText) { _, raw in
-                    let clean = CurrencyDisplayFormat.sanitized(raw, for: input.displayCurrency)
-                    if clean != raw { fieldText = clean }
-                    input.userEdited(clean)
-                }
-                .onChange(of: input.displayText) { _, shown in
-                    if shown != fieldText { fieldText = shown }
-                }
-                .accessibilityLabel(amountAccessibilityLabel)
-                .accessibilityValue(amountAccessibilityValue)
-                // 換幣別時數字從輕微模糊淡入（不做逐位滾動：8,000 變 195 位數落差大）。
-                // 用 keyframe 而不是換 id，才不會重建 TextField 而收掉鍵盤。
-                .keyframeAnimator(initialValue: Reveal(), trigger: input.displayCurrency) { content, value in
-                    content.blur(radius: value.blur).opacity(value.opacity)
-                } keyframes: { _ in
-                    KeyframeTrack(\.blur) {
-                        MoveKeyframe(reduceMotion ? 0 : Metric.revealBlur)
-                        CubicKeyframe(0, duration: reduceMotion ? Metric.reduceMotionFade : Metric.revealDuration)
-                    }
-                    KeyframeTrack(\.opacity) {
-                        MoveKeyframe(Metric.revealFromOpacity)
-                        CubicKeyframe(1, duration: reduceMotion ? Metric.reduceMotionFade : Metric.revealDuration)
-                    }
-                }
+        AmountTextField(
+            text: input.displayText,
+            currency: input.displayCurrency,
+            isIncome: isIncome,
+            isFocused: $focus,
+            accessibilityLabelText: amountAccessibilityLabel,
+            accessibilityValueText: amountAccessibilityValue,
+            onEdit: { input.userEdited($0) }
+        )
+        // 換幣別時數字從輕微模糊淡入（不做逐位滾動：8,000 變 195 位數落差大）。
+        // 用 keyframe 而不是換 id，才不會重建輸入框而收掉鍵盤。
+        .keyframeAnimator(initialValue: Reveal(), trigger: input.displayCurrency) { content, value in
+            content.blur(radius: value.blur).opacity(value.opacity)
+        } keyframes: { _ in
+            KeyframeTrack(\.blur) {
+                MoveKeyframe(reduceMotion ? 0 : Metric.revealBlur)
+                CubicKeyframe(0, duration: reduceMotion ? Metric.reduceMotionFade : Metric.revealDuration)
+            }
+            KeyframeTrack(\.opacity) {
+                MoveKeyframe(Metric.revealFromOpacity)
+                CubicKeyframe(1, duration: reduceMotion ? Metric.reduceMotionFade : Metric.revealDuration)
+            }
+        }
     }
 
     private struct Reveal {
@@ -295,21 +284,22 @@ struct CurrencyAmountCard: View {
 
     private func rateRows(_ currency: Currency, rate: ExchangeRate) -> some View {
         let pinned = input.isRatePinned
-        let age: String? = pinned ? "記帳當時的匯率" : rate.asOf.flatMap { CurrencyDisplayFormat.updatedText(asOf: $0, now: now) }
-        let isStale = !pinned && (rate.asOf.map { CurrencyDisplayFormat.isStale(asOf: $0, now: now) } ?? false)
+        // 天數一律走邏輯層的唯一入口（UTC 日基準），這裡不自己算。
+        let age: String? = pinned
+            ? "記帳當時的匯率"
+            : (rate.shouldShowAge(now: now) ? rate.daysBehind(now: now).map { CurrencyDisplayFormat.ageText(days: $0) } : nil)
+        let isStale = !pinned && rate.isStale(now: now)
         let rateText = "\(currency.symbol)1 = NT$ \(CurrencyDisplayFormat.rateString(rate.twdPerUnit))"
 
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(rateLine(rateText, age: age, isStale: isStale))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(rateSpoken(currency, rate: rate, age: age, isStale: isStale))
-                Spacer(minLength: 0)
-                if isStale { refreshButton }
-            }
-            RateAttributionLink()
+        // 整組（文字＋「重新取得」）一起置中，跟上面的金額與換算列同一條中線。
+        return HStack(alignment: .center, spacing: 8) {
+            Text(rateLine(rateText, age: age, isStale: isStale))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(rateSpoken(currency, rate: rate, age: age, isStale: isStale))
+            if isStale { refreshButton }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity)
     }
 
     private func rateSpoken(_ currency: Currency, rate: ExchangeRate, age: String?, isStale: Bool) -> String {
@@ -365,7 +355,7 @@ struct CurrencyAmountCard: View {
                 .foregroundStyle(MM.brandText)
             }
         }
-        .frame(minHeight: 44)
+        .frame(minWidth: Metric.minTouch, minHeight: Metric.minTouch)
         .contentShape(Rectangle())
         .disabled(isRetrying)
         .accessibilityLabel(spoken)
@@ -373,18 +363,15 @@ struct CurrencyAmountCard: View {
 
     private var failureRows: some View {
         let offline = store.lastError == .network
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(offline ? "沒有網路，連線後就能用韓元記帳" : "匯率服務暫時沒有回應")
-                    .font(MM.font(12, .regular, relativeTo: .caption))
-                    .foregroundStyle(MM.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                retryButton(title: "重試", spoken: "重試取得匯率", action: retryFromFailure)
-            }
-            RateAttributionLink()
+        return HStack(alignment: .center, spacing: 8) {
+            Text(offline ? "沒有網路，連線後就能用韓元記帳" : "匯率服務暫時沒有回應")
+                .font(MM.font(12, .regular, relativeTo: .caption))
+                .foregroundStyle(MM.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            retryButton(title: "重試", spoken: "重試取得匯率", action: retryFromFailure)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity)
         .padding(.top, Metric.secondaryToRates)
     }
 

@@ -84,11 +84,19 @@ enum MM {
         _ weight: Font.Weight = .semibold,
         relativeTo style: Font.TextStyle = .body
     ) -> Font {
+        Font(uiFont(size, weight, relativeTo: style))
+    }
+
+    /// `font()` 的 UIKit 版（UIViewRepresentable 包的 UITextField 用），同一條 Dynamic Type 曲線。
+    static func uiFont(
+        _ size: CGFloat,
+        _ weight: Font.Weight = .semibold,
+        relativeTo style: Font.TextStyle = .body
+    ) -> UIFont {
         let base = UIFont.systemFont(ofSize: size, weight: weight.uiWeight)
         let roundedDescriptor = base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor
         let rounded = UIFont(descriptor: roundedDescriptor, size: size)
-        let scaled = UIFontMetrics(forTextStyle: style.uiTextStyle).scaledFont(for: rounded)
-        return Font(scaled)
+        return UIFontMetrics(forTextStyle: style.uiTextStyle).scaledFont(for: rounded)
     }
 
     /// 導覽層 chrome 專用（目前只有 tab bar 用）：跟 `font()` 一樣綁 Dynamic Type，

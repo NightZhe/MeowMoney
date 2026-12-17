@@ -1,13 +1,9 @@
 import Foundation
 
-/// 金額欄的「純顯示」格式化：匯率字串、更新時間文案、輸入過濾。
+/// 金額欄的「純顯示」格式化：匯率字串、更新天數文案、輸入過濾、千分位重排與游標換算。
 /// 不做任何換算或存檔判斷（那些在 `CurrencyAmountInput`／`CurrencyConverter`），
 /// 抽成獨立型別只是為了能單元測試。
 enum CurrencyDisplayFormat {
-    /// 匯率更新超過幾天就用警示色標示並提供「重新取得」（設計規格 §3.8，PM 可調）。
-    static let staleDayThreshold = 3
-    /// 匯率資料幾天以上才在匯率列標示更新時間。
-    static let showAgeDayThreshold = 2
     /// 台幣輸入字元上限（沿用舊行為：含小數點、不含千分位逗號）。
     static let twdInputMaxLength = 12
     /// 韓元輸入整數位數上限（設計規格 §1.3）。
@@ -25,31 +21,15 @@ enum CurrencyDisplayFormat {
         return f.string(from: rate as NSDecimalNumber) ?? "0"
     }
 
-    /// 兩個時間點相差幾個「日曆日」（不是 24 小時的倍數）。未來時間視為 0。
-    static func daysSince(_ date: Date, now: Date, calendar: Calendar = .current) -> Int {
-        let start = calendar.startOfDay(for: date)
-        let end = calendar.startOfDay(for: now)
-        let days = calendar.dateComponents([.day], from: start, to: end).day ?? 0
-        return max(0, days)
-    }
+    /// 「N 天前更新」。天數由 `ExchangeRate.daysBehind(now:)` 提供，這裡只負責文案。
+    static func ageText(days: Int) -> String { "\(days) 天前更新" }
 
-    /// 匯率列的更新時間文案。資料 ≤1 天不顯示（回 nil，匯率每日更新一次，沒有可行動的資訊）；
-    /// ≥2 天才附「N 天前更新」。
-    static func updatedText(asOf: Date, now: Date, calendar: Calendar = .current) -> String? {
-        let days = daysSince(asOf, now: now, calendar: calendar)
-        return days >= showAgeDayThreshold ? "\(days) 天前更新" : nil
-    }
+    // MARK: - 輸入過濾與千分位
 
-    static func isStale(asOf: Date, now: Date, calendar: Calendar = .current) -> Bool {
-        daysSince(asOf, now: now, calendar: calendar) >= staleDayThreshold
-    }
-
-    /// 把鍵盤送進來的文字整理成該幣別該有的樣子；每次輸入／刪除都會重排千分位
-    /// （例：刪掉一位後的「327,43」會變成「32,743」）。
-    /// - 台幣：只留數字與一個小數點，整數部分加千分位，小數照打（最多幾位交給 `CurrencyAmountInput` 判斷）；
-    ///   長度上限 12 個字元（不含逗號）。
-    /// - 韓元：只留數字、去前導 0、最多 10 位、加千分位；「.」鍵無作用。
-    static func sanitized(_ raw: String, for currency: Currency) -> String {
+    /// 過濾後、尚未加千分位的純文字（只含數字與至多一個小數點）。
+    /// - 台幣：數字與第一個「.」，上限 12 個字元（含小數點）。
+    /// - 韓元：只留數字、去前導 0、最多 10 位；「.」鍵無作用。
+    static func keptText(_ raw: String, for currency: Currency) -> String {
         if currency == .home {
             var kept = ""
             var seenDot = false
@@ -61,15 +41,21 @@ enum CurrencyDisplayFormat {
                     kept.append(ch)
                 }
             }
-            kept = String(kept.prefix(twdInputMaxLength))
-            let parts = kept.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
-            let integer = grouped(String(parts.first ?? ""))
-            return parts.count == 2 ? integer + "." + parts[1] : integer
+            return String(kept.prefix(twdInputMaxLength))
         }
         var digits = raw.filter { $0.isASCII && $0.isNumber }
         digits = String(digits.prefix(krwInputMaxDigits))
         while digits.count > 1, digits.first == "0" { digits.removeFirst() }
-        return grouped(digits)
+        return digits
+    }
+
+    /// 把鍵盤送進來的文字整理成該幣別該有的樣子；每次輸入／刪除都會重排千分位
+    /// （例：刪掉一位後的「327,43」會變成「32,743」）。整數部分加逗號，小數照打。
+    static func sanitized(_ raw: String, for currency: Currency) -> String {
+        let kept = keptText(raw, for: currency)
+        let parts = kept.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        let integer = grouped(String(parts.first ?? ""))
+        return parts.count == 2 ? integer + "." + parts[1] : integer
     }
 
     /// 純數字字串每三位加逗號。
@@ -80,5 +66,57 @@ enum CurrencyDisplayFormat {
             result.append(char)
         }
         return String(result.reversed())
+    }
+
+    // MARK: - 編輯與游標
+
+    /// 一次編輯的結果：新文字與游標位置（UTF-16 偏移，與 `UITextField` 的 offset 一致）。
+    struct Edit: Equatable {
+        let text: String
+        let caret: Int
+    }
+
+    /// 在 `old` 的 `range`（UTF-16 範圍）以 `replacement` 取代後，回傳重排千分位的新文字，
+    /// 並把游標放在「邏輯上正確」的位置：游標左邊的有效字元（數字、小數點）個數不變，
+    /// 重排加減的逗號不算。這樣在任何位置插入、刪除、選取覆蓋、貼上都不會讓游標跳到最尾。
+    ///
+    /// 特例：只刪到一個逗號（例如游標在逗號右邊按倒退）時，改成刪掉逗號左邊那個數字，
+    /// 否則逗號會被重排補回來、看起來像鍵壞了。
+    static func applyEdit(old: String, range: NSRange, replacement: String, currency: Currency) -> Edit {
+        let ns = old as NSString
+        var range = range
+        if range.location + range.length > ns.length {
+            range = NSRange(location: min(range.location, ns.length), length: 0)
+        }
+        if replacement.isEmpty, range.length > 0,
+           !ns.substring(with: range).contains(where: { $0 != "," }) {
+            // 只選到逗號：往左多吃一個有效字元。
+            var start = range.location
+            while start > 0, ns.substring(with: NSRange(location: start - 1, length: 1)) == "," { start -= 1 }
+            if start > 0 { range = NSRange(location: start - 1, length: range.location + range.length - (start - 1)) }
+        }
+
+        let prefix = ns.substring(to: range.location)
+        let suffix = ns.substring(from: range.location + range.length)
+        let formatted = sanitized(prefix + replacement + suffix, for: currency)
+        let keptTotal = keptText(prefix + replacement + suffix, for: currency).count
+        let keptLeft = min(keptText(prefix + replacement, for: currency).count, keptTotal)
+        return Edit(text: formatted, caret: offset(in: formatted, afterKept: keptLeft))
+    }
+
+    /// 在 `formatted` 裡，游標緊接在第 `kept` 個有效字元（非逗號）之後的 UTF-16 偏移。
+    /// 有效字元為 0 個時回 0。
+    static func offset(in formatted: String, afterKept kept: Int) -> Int {
+        if kept <= 0 { return 0 }
+        var seen = 0
+        var position = 0
+        for ch in formatted {
+            position += ch.utf16.count
+            if ch != "," {
+                seen += 1
+                if seen == kept { return position }
+            }
+        }
+        return position
     }
 }

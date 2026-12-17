@@ -2,16 +2,6 @@ import XCTest
 @testable import MeowMoney
 
 final class CurrencyDisplayFormatTests: XCTestCase {
-    private var calendar: Calendar {
-        var c = Calendar(identifier: .gregorian)
-        c.timeZone = TimeZone(identifier: "Asia/Taipei")!
-        return c
-    }
-
-    private func date(_ day: Int, hour: Int = 12) -> Date {
-        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))!
-    }
-
     // MARK: - 匯率顯示
 
     func testRateStringIsFixedFourDecimalsAndNotRoundedBackIntoStorage() {
@@ -21,25 +11,9 @@ final class CurrencyDisplayFormatTests: XCTestCase {
         XCTAssertEqual(CurrencyDisplayFormat.rateString(Decimal(string: "0.025")!), "0.0250")
     }
 
-    // MARK: - 更新時間文案
-
-    func testUpdatedTextHiddenWithinOneDayAndUsesCalendarDays() {
-        let now = date(18, hour: 1)
-        XCTAssertNil(CurrencyDisplayFormat.updatedText(asOf: date(18, hour: 0), now: now, calendar: calendar))
-        // 只差 2 小時但跨日 → 昨天，仍不顯示
-        XCTAssertNil(CurrencyDisplayFormat.updatedText(asOf: date(17, hour: 23), now: now, calendar: calendar))
-        XCTAssertEqual(CurrencyDisplayFormat.updatedText(asOf: date(16, hour: 23), now: now, calendar: calendar), "2 天前更新")
-        XCTAssertEqual(CurrencyDisplayFormat.updatedText(asOf: date(15), now: now, calendar: calendar), "3 天前更新")
-    }
-
-    func testFutureDateIsNotShown() {
-        XCTAssertNil(CurrencyDisplayFormat.updatedText(asOf: date(20), now: date(18), calendar: calendar))
-    }
-
-    func testStaleThresholdIsThreeDays() {
-        let now = date(18)
-        XCTAssertFalse(CurrencyDisplayFormat.isStale(asOf: date(16), now: now, calendar: calendar))
-        XCTAssertTrue(CurrencyDisplayFormat.isStale(asOf: date(15), now: now, calendar: calendar))
+    func testAgeText() {
+        XCTAssertEqual(CurrencyDisplayFormat.ageText(days: 2), "2 天前更新")
+        XCTAssertEqual(CurrencyDisplayFormat.ageText(days: 5), "5 天前更新")
     }
 
     // MARK: - 輸入過濾
@@ -86,5 +60,63 @@ final class CurrencyDisplayFormatTests: XCTestCase {
         XCTAssertEqual(input.displayText, "8,000")
         XCTAssertEqual(input.savedAmount(), .success(SavedAmount(
             twdAmount: 195, originalAmount: 8000, originalCurrencyCode: "KRW", exchangeRate: Decimal(string: "0.0244")!)))
+    }
+
+    // MARK: - 編輯與游標（applyEdit）
+
+    private func edit(_ old: String, at location: Int, length: Int = 0, with replacement: String,
+                      _ currency: Currency = .krw) -> CurrencyDisplayFormat.Edit {
+        CurrencyDisplayFormat.applyEdit(old: old, range: NSRange(location: location, length: length),
+                                        replacement: replacement, currency: currency)
+    }
+
+    /// 小q 的重現案例：₩10,000，游標在「10,」後面輸入 5、7 → 1,057,000。
+    func testInsertInMiddleKeepsCaretLogical() {
+        let first = edit("10,000", at: 3, with: "5")
+        XCTAssertEqual(first, .init(text: "105,000", caret: 3))
+        let second = edit(first.text, at: first.caret, with: "7")
+        XCTAssertEqual(second, .init(text: "1,057,000", caret: 5))
+    }
+
+    func testInsertAtFrontAndAtEnd() {
+        XCTAssertEqual(edit("8,000", at: 0, with: "5"), .init(text: "58,000", caret: 1))
+        XCTAssertEqual(edit("8,000", at: 5, with: "1"), .init(text: "80,001", caret: 6))
+    }
+
+    func testBackspaceNextToCommaDeletesTheDigitBeforeIt() {
+        // 「10,000」游標在逗號右邊（offset 3）按倒退：range 只含逗號（offset 2）
+        XCTAssertEqual(edit("10,000", at: 2, length: 1, with: ""), .init(text: "1,000", caret: 1))
+    }
+
+    func testBackspaceOfDigitRegroupsAndKeepsCaret() {
+        // 「32,743」刪掉中間的 7（range 3..4）→ 3,243，游標留在 3 之後的邏輯位置
+        let result = edit("32,743", at: 3, length: 1, with: "")
+        XCTAssertEqual(result, .init(text: "3,243", caret: 3))
+        // 「327,43」殘留逗號案例仍會重排
+        XCTAssertEqual(edit("327,430", at: 6, length: 1, with: "").text, "32,743")
+    }
+
+    func testSelectionOverwrite() {
+        // 選取「,00」（offset 1..4）改打 9 → 「1,000」→「190」
+        XCTAssertEqual(edit("1,000", at: 1, length: 3, with: "9"), .init(text: "190", caret: 2))
+    }
+
+    func testPasteLongNumberCapsAtTenDigitsAndPutsCaretAtEndOfKeptText() {
+        let result = edit("", at: 0, with: "₩12345678901,234원")
+        XCTAssertEqual(result.text, "1,234,567,890")
+        XCTAssertEqual(result.caret, result.text.utf16.count)
+    }
+
+    func testTWDDecimalsKeepCaretAroundDot() {
+        // 「1,200.5」在小數點後面插入 7 → 1,200.75
+        XCTAssertEqual(edit("1,200.5", at: 6, with: "7", .twd), .init(text: "1,200.75", caret: 7))
+        // 在小數點前插入 3 → 12,300.5，游標在 3 後面
+        XCTAssertEqual(edit("1,200.5", at: 1, with: "3", .twd), .init(text: "13,200.5", caret: 2))
+        // 第二個小數點被吞掉，游標不動
+        XCTAssertEqual(edit("1.5", at: 3, with: ".", .twd), .init(text: "1.5", caret: 3))
+    }
+
+    func testKRWDotIsIgnoredAndCaretStays() {
+        XCTAssertEqual(edit("8,000", at: 1, with: "."), .init(text: "8,000", caret: 1))
     }
 }
