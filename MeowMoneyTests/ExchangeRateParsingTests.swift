@@ -81,6 +81,11 @@ final class ExchangeRateParsingTests: XCTestCase {
         ])
     }
 
+    func testWorstCaseWaitIsBounded() {
+        XCTAssertEqual(ExchangeRateAPI.requestTimeout, 8)
+        XCTAssertEqual(ExchangeRateAPI.worstCaseWait(for: .krw), 16)
+    }
+
     func testRequestsArePlainGET() {
         for url in ExchangeRateAPI.urls(for: .krw) {
             let req = ExchangeRateAPI.request(for: url)
@@ -88,7 +93,7 @@ final class ExchangeRateParsingTests: XCTestCase {
             XCTAssertEqual(req.httpMethod, "GET")
             XCTAssertNil(req.httpBody)
             XCTAssertTrue((req.allHTTPHeaderFields ?? [:]).isEmpty)
-            XCTAssertEqual(req.timeoutInterval, 10)
+            XCTAssertEqual(req.timeoutInterval, 8)
             XCTAssertFalse(req.httpShouldHandleCookies)
         }
     }

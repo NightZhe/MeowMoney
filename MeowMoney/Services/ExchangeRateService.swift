@@ -30,10 +30,16 @@ enum ExchangeRateAPI {
         ].map { URL(string: $0)! }
     }
 
+    /// 每個網址的逾時（秒）。規格 §3.x：8 秒視為失敗。主站＋備援都失敗最壞等 `worstCaseWait`。
+    static let requestTimeout: TimeInterval = 8
+    static func worstCaseWait(for currency: Currency) -> TimeInterval {
+        requestTimeout * Double(urls(for: currency).count)
+    }
+
     static func request(for url: URL) -> URLRequest {
         var r = URLRequest(url: url)
         r.httpMethod = "GET"
-        r.timeoutInterval = 10
+        r.timeoutInterval = requestTimeout
         r.httpShouldHandleCookies = false
         return r
     }
@@ -92,8 +98,8 @@ struct URLSessionRateLoader: RateDataLoader {
 
     init() {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 15
+        config.timeoutIntervalForRequest = ExchangeRateAPI.requestTimeout
+        config.timeoutIntervalForResource = ExchangeRateAPI.requestTimeout   // 整個請求（含重導）也不超過 8 秒
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.urlCache = nil
@@ -122,7 +128,7 @@ final class ExchangeRateStore {
     enum Availability: Equatable {
         /// 資料新鮮。
         case fresh(ExchangeRate)
-        /// 有資料但落後超過一天或上次更新失敗，畫面應標示「匯率為 <asOf> 的資料」。
+        /// 有資料但落後 ≥ 3 天（`ExchangeRate.staleThresholdDays`）或上次更新失敗，畫面應標示「匯率為 <asOf> 的資料」。
         case stale(ExchangeRate)
         /// 沒快取、也抓不到。畫面顯示「暫時無法使用／重試」，不提供內建匯率。
         case unavailable
@@ -136,8 +142,6 @@ final class ExchangeRateStore {
     static let minRefetchInterval: TimeInterval = 3600
     static let minManualInterval: TimeInterval = 5 * 60
     static let failureBackoff: TimeInterval = 15 * 60
-    /// 資料日期落後幾天以上算「過舊」。
-    static let staleDays = 2
 
     static func cacheKey(for currency: Currency) -> String { "MeowMoney.exchangeRate.cache.\(currency.code)" }
 
@@ -177,7 +181,7 @@ final class ExchangeRateStore {
 
     func availability(for currency: Currency) -> Availability {
         guard let c = cache[currency] else { return .unavailable }
-        return (lastError != nil || daysBehind(c) >= Self.staleDays) ? .stale(c.rate) : .fresh(c.rate)
+        return (lastError != nil || c.rate.isStale(now: now())) ? .stale(c.rate) : .fresh(c.rate)
     }
 
     // MARK: 更新
@@ -194,12 +198,9 @@ final class ExchangeRateStore {
 
     // MARK: 內部
 
-    /// 資料日期（UTC）比今天（UTC）落後幾天；沒有資料日期視為很舊。
+    /// 資料日期落後幾天（走 `ExchangeRate.daysBehind`，UTC 基準）；沒有資料日期視為很舊。
     private func daysBehind(_ c: Cached) -> Int {
-        guard let asOf = c.rate.asOf else { return Int.max }
-        let cal = ExchangeRateAPI.utcCalendar
-        let days = cal.dateComponents([.day], from: cal.startOfDay(for: asOf), to: cal.startOfDay(for: now())).day ?? 0
-        return max(days, 0)
+        c.rate.daysBehind(now: now()) ?? Int.max
     }
 
     private func shouldFetch(_ currency: Currency, manual: Bool) -> Bool {
