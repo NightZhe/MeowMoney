@@ -43,13 +43,15 @@
 
 **匯率查詢（韓元／台幣換算）**
 
-1. 為了在記帳時把韓元換算成台幣，本 App 會連線到 ExchangeRate-API
-   （<https://www.exchangerate-api.com>）下載當日的公開匯率表，一天最多下載數次，
-   結果會暫存在你的裝置上。
+1. 為了在記帳時把韓元換算成台幣，本 App 會下載一份公開的每日匯率表。這份匯率表來自開源專案
+   currency-api（<https://github.com/fawazahmed0/exchange-api>），由 jsDelivr 的內容傳遞網路
+   （`cdn.jsdelivr.net`）提供；連不上時改由 Cloudflare Pages（`currency-api.pages.dev`）提供。
+   一天最多下載數次，結果會暫存在你的裝置上。
 2. **這個連線不會送出你的任何資料**——不包含帳目、金額、備註，也不包含任何帳號或裝置識別碼。
    本 App 只是下載一份所有人都拿到相同內容的匯率表，換算是在你的手機上完成的。
-3. 和任何網路連線一樣，該服務會看到你連線當下的 IP 位址。該服務對此的處理，
-   適用其隱私政策：<https://www.exchangerate-api.com/privacy>
+3. 和任何網路連線一樣，提供檔案的主機會看到你連線當下的 IP 位址。它們對此的處理，
+   適用各自的隱私政策：jsDelivr <https://www.jsdelivr.com/terms/privacy-policy-jsdelivr-net>、
+   Cloudflare <https://www.cloudflare.com/privacypolicy/>
 4. 沒有網路時，本 App 會使用上次下載的匯率；記帳、帳本與統計功能不受影響。
 
 ## 五、兒童隱私
@@ -112,14 +114,17 @@ MeowMoney integrates **no third-party SDKs** of any kind. Only two external serv
 Apple's built-in speech recognition described above, and the exchange-rate lookup below.
 
 **Exchange rates (KRW / TWD conversion).** To convert Korean won amounts into New Taiwan dollars,
-MeowMoney downloads the day's public exchange-rate table from ExchangeRate-API
-(<https://www.exchangerate-api.com>), at most a few times a day, and caches it on your device.
+MeowMoney downloads a public daily exchange-rate table. The table comes from the open-source
+currency-api project (<https://github.com/fawazahmed0/exchange-api>) and is served by the jsDelivr
+CDN (`cdn.jsdelivr.net`), falling back to Cloudflare Pages (`currency-api.pages.dev`) when that is
+unreachable. It is downloaded at most a few times a day and cached on your device.
 **This request carries none of your data** — no entries, amounts, or notes, and no account or
 device identifier. The app only downloads a rate table that is identical for everyone; the
-conversion itself happens on your phone. As with any network connection, the service sees your IP
-address at the time of the request; its handling of that is governed by its privacy policy at
-<https://www.exchangerate-api.com/privacy>. When offline, the app uses the last downloaded rates;
-entry, ledger, and statistics features are unaffected.
+conversion itself happens on your phone. As with any network connection, the host serving the file
+sees your IP address at the time of the request; their handling of that is governed by their own
+privacy policies: jsDelivr <https://www.jsdelivr.com/terms/privacy-policy-jsdelivr-net>,
+Cloudflare <https://www.cloudflare.com/privacypolicy/>. When offline, the app uses the last
+downloaded rates; entry, ledger, and statistics features are unaffected.
 
 ## 5. Children's privacy
 
