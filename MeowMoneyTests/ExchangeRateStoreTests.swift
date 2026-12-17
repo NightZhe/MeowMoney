@@ -40,98 +40,128 @@ final class ExchangeRateStoreTests: XCTestCase {
         super.tearDown()
     }
 
-    private func json(rate: String = "0.024432", next: TimeInterval) -> Data {
-        Data("""
-        {"result":"success","time_last_update_unix":\(Int(t0.timeIntervalSince1970)),
-         "time_next_update_unix":\(Int(next)),"base_code":"KRW","rates":{"TWD":\(rate)}}
-        """.utf8)
+    /// 今天（測試時鐘）的 UTC 日期字串。
+    private func day(_ offsetDays: Int, from base: Date? = nil) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let d = cal.date(byAdding: .day, value: offsetDays, to: base ?? t0)!
+        let c = cal.dateComponents([.year, .month, .day], from: d)
+        return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
+    }
+
+    private func json(rate: String = "0.024513448", date: String? = nil) -> Data {
+        Data(#"{"date":"\#(date ?? day(0))","krw":{"twd":\#(rate),"usd":0.0007}}"#.utf8)
+    }
+
+    private func ok(rate: String = "0.024513448", date: String? = nil) -> Result<(Data, Int), Error> {
+        .success((json(rate: rate, date: date), 200))
     }
 
     private func makeStore(_ loader: FakeLoader, _ clock: Clock) -> ExchangeRateStore {
         ExchangeRateStore(loader: loader, defaults: defaults, now: { clock.t })
     }
 
-    func testNoCacheAndFetchFailsMeansUnavailable() async {
+    private let precise = Decimal(string: "0.024513448")!
+
+    func testNoCacheAndBothSourcesFailMeansUnavailable() async {
         let loader = FakeLoader()   // 預設全部失敗
         let store = makeStore(loader, Clock(t0))
         await store.refreshIfNeeded()
         XCTAssertEqual(store.availability(for: .krw), .unavailable)
         XCTAssertEqual(store.lastError, .network)
         XCTAssertNil(store.rate(for: .krw))
+        XCTAssertEqual(loader.callCount, 2, "主站＋備援各試一次")
     }
 
-    func testSuccessfulFetchIsFreshAndPersisted() async {
+    func testPrimarySuccessDoesNotTouchFallback() async {
+        let loader = FakeLoader()
+        loader.results = [ok()]
+        let store = makeStore(loader, Clock(t0))
+        await store.refreshIfNeeded()
+        XCTAssertEqual(loader.callCount, 1)
+        XCTAssertTrue(loader.requests[0].url!.absoluteString.hasPrefix("https://cdn.jsdelivr.net/"))
+        guard case .fresh(let r) = store.availability(for: .krw) else { return XCTFail("expected fresh") }
+        XCTAssertEqual(r.twdPerUnit, precise)
+        XCTAssertNil(store.lastError)
+    }
+
+    func testPrimaryFailsFallbackSucceeds() async {
+        let failures: [Result<(Data, Int), Error>] = [
+            .failure(URLError(.timedOut)),
+            .success((json(), 503)),
+            .success((Data("garbage".utf8), 200)),
+            .success((Data(#"{"date":"2026-12-18","krw":{"usd":1}}"#.utf8), 200)),
+            .success((Data(#"{"date":"2026-12-18","krw":{"twd":0}}"#.utf8), 200)),
+        ]
+        for primary in failures {
+            defaults.removePersistentDomain(forName: suiteName)
+            let loader = FakeLoader()
+            loader.results = [primary, ok()]
+            let store = makeStore(loader, Clock(t0))
+            await store.refreshIfNeeded()
+            XCTAssertEqual(loader.callCount, 2)
+            XCTAssertTrue(loader.requests[1].url!.absoluteString.hasPrefix("https://latest.currency-api.pages.dev/"))
+            XCTAssertEqual(store.rate(for: .krw)?.twdPerUnit, precise)
+            XCTAssertNil(store.lastError, "備援成功不算失敗")
+        }
+    }
+
+    func testPersistedAndRestoredWithoutRefetchWhenDataIsToday() async {
         let clock = Clock(t0)
         let loader = FakeLoader()
-        loader.results = [.success((json(next: t0.timeIntervalSince1970 + 86_400), 200))]
+        loader.results = [ok()]
         let store = makeStore(loader, clock)
         await store.refreshIfNeeded()
-        guard case .fresh(let r) = store.availability(for: .krw) else { return XCTFail("expected fresh") }
-        XCTAssertEqual(r.twdPerUnit, Decimal(string: "0.024432")!)
-        XCTAssertNil(store.lastError)
 
-        // app 重開：新的 store 讀同一個 defaults，不連網就有匯率
         let loader2 = FakeLoader()
         let store2 = makeStore(loader2, clock)
-        XCTAssertEqual(store2.rate(for: .krw)?.twdPerUnit, Decimal(string: "0.024432")!)
+        XCTAssertEqual(store2.rate(for: .krw)?.twdPerUnit, precise, "重開 app 仍有匯率且不失真")
         await store2.refreshIfNeeded()
-        XCTAssertEqual(loader2.callCount, 0, "快取未過期不重抓")
+        XCTAssertEqual(loader2.callCount, 0, "快取資料日期已是今天（UTC）不重抓")
     }
 
-    func testCacheHitDoesNotRefetch() async {
+    func testTodayDataNeverRefetchedAllDay() async {
         let clock = Clock(t0)
         let loader = FakeLoader()
-        loader.results = [.success((json(next: t0.timeIntervalSince1970 + 86_400), 200))]
+        loader.results = [ok()]
         let store = makeStore(loader, clock)
         await store.refreshIfNeeded()
-        clock.advance(3 * 3600)
+        clock.advance(3600)   // 同一個 UTC 日內
         await store.refreshIfNeeded()
         XCTAssertEqual(loader.callCount, 1)
     }
 
-    func testExpiredCacheRefetches() async {
+    func testOldDataRefetchesButNotWithinOneHour() async {
+        // 資料日期落後（昨天），來源可能還沒更新：每小時最多試一次
         let clock = Clock(t0)
         let loader = FakeLoader()
-        loader.results = [
-            .success((json(next: t0.timeIntervalSince1970 + 86_400), 200)),
-            .success((json(rate: "0.025", next: t0.timeIntervalSince1970 + 2 * 86_400), 200)),
-        ]
+        loader.results = [ok(date: day(-1)), ok(date: day(-1)), ok(rate: "0.025", date: day(0))]
         let store = makeStore(loader, clock)
         await store.refreshIfNeeded()
-        clock.advance(86_400 + 60)
+        XCTAssertEqual(loader.callCount, 1)
+        clock.advance(1800)
+        await store.refreshIfNeeded()
+        XCTAssertEqual(loader.callCount, 1, "未滿一小時不重抓")
+        clock.advance(1800 + 1)
         await store.refreshIfNeeded()
         XCTAssertEqual(loader.callCount, 2)
+        clock.advance(3601)
+        await store.refreshIfNeeded()
+        XCTAssertEqual(loader.callCount, 3)
         XCTAssertEqual(store.rate(for: .krw)?.twdPerUnit, Decimal(string: "0.025")!)
     }
 
-    func testNeverRefetchWithinOneHourEvenIfNextUpdateAlreadyPassed() async {
-        // 伺服器給的 next_update 已經過了（例如快取剛抓到就是舊資料），也要等滿一小時
+    func testBothFailKeepsOldCacheAndMarksStale() async {
         let clock = Clock(t0)
         let loader = FakeLoader()
-        loader.results = [.success((json(next: t0.timeIntervalSince1970 - 10), 200))]
+        loader.results = [ok(date: day(-1))]
         let store = makeStore(loader, clock)
         await store.refreshIfNeeded()
-        clock.advance(1800)
-        await store.refreshIfNeeded()
-        XCTAssertEqual(loader.callCount, 1)
-        clock.advance(1800 + 1)
-        loader.results = [.success((json(next: t0.timeIntervalSince1970 + 86_400), 200))]
-        await store.refreshIfNeeded()
-        XCTAssertEqual(loader.callCount, 2)
-    }
-
-    func testFetchFailureKeepsOldCacheAndMarksStale() async {
-        let clock = Clock(t0)
-        let loader = FakeLoader()
-        loader.results = [.success((json(next: t0.timeIntervalSince1970 + 86_400), 200)),
-                          .failure(URLError(.timedOut))]
-        let store = makeStore(loader, clock)
-        await store.refreshIfNeeded()
-        clock.advance(86_400 + 60)
-        await store.refreshIfNeeded()
+        clock.advance(3601)
+        await store.refreshIfNeeded()   // 兩站都失敗（預設）
         guard case .stale(let r) = store.availability(for: .krw) else { return XCTFail("expected stale") }
-        XCTAssertEqual(r.twdPerUnit, Decimal(string: "0.024432")!)
-        XCTAssertEqual(r.asOf, Date(timeIntervalSince1970: t0.timeIntervalSince1970))
+        XCTAssertEqual(r.twdPerUnit, precise)
+        XCTAssertNotNil(r.asOf)
         XCTAssertEqual(store.lastError, .network)
     }
 
@@ -140,73 +170,74 @@ final class ExchangeRateStoreTests: XCTestCase {
         let loader = FakeLoader()      // 全部失敗
         let store = makeStore(loader, clock)
         for _ in 0..<5 { await store.refreshIfNeeded() }
-        XCTAssertEqual(loader.callCount, 1, "失敗後冷卻期內不再打")
+        XCTAssertEqual(loader.callCount, 2, "一次更新＝主站＋備援；冷卻期內不再打")
         clock.advance(16 * 60)
         await store.refreshIfNeeded()
-        XCTAssertEqual(loader.callCount, 2)
+        XCTAssertEqual(loader.callCount, 4)
     }
 
     func testRetryBypassesFailureBackoffWhenNoCache() async {
         let loader = FakeLoader()
         let store = makeStore(loader, Clock(t0))
         await store.refreshIfNeeded()
-        loader.results = [.success((json(next: t0.timeIntervalSince1970 + 86_400), 200))]
+        loader.results = [ok()]
         await store.retry()
-        XCTAssertEqual(loader.callCount, 2)
+        XCTAssertEqual(loader.callCount, 3)
         XCTAssertNotNil(store.rate(for: .krw))
     }
 
-    func testRateLimit429BlocksEvenManualRetry() async {
+    func testRetryWithCacheNeedsFiveMinutes() async {
         let clock = Clock(t0)
         let loader = FakeLoader()
-        loader.results = [.success((Data(#"{"result":"error"}"#.utf8), 429))]
+        loader.results = [ok()]
         let store = makeStore(loader, clock)
         await store.refreshIfNeeded()
-        XCTAssertEqual(store.lastError, .rateLimited)
         await store.retry()
-        XCTAssertEqual(loader.callCount, 1, "429 鎖定期間手動重試也不送請求")
-        clock.advance(26 * 60)
-        loader.results = [.success((json(next: t0.timeIntervalSince1970 + 86_400 * 2), 200))]
+        XCTAssertEqual(loader.callCount, 1)
+        clock.advance(5 * 60 + 1)
+        loader.results = [ok(rate: "0.026")]
         await store.retry()
         XCTAssertEqual(loader.callCount, 2)
+        XCTAssertEqual(store.rate(for: .krw)?.twdPerUnit, Decimal(string: "0.026")!)
     }
 
-    func testBadResponseDoesNotOverwriteGoodCache() async {
+    func testBadResponsesDoNotOverwriteGoodCache() async {
         let clock = Clock(t0)
         let loader = FakeLoader()
-        loader.results = [.success((json(next: t0.timeIntervalSince1970 + 3600), 200)),
-                          .success((Data("garbage".utf8), 200))]
+        loader.results = [ok(date: day(-1)),
+                          .success((Data("garbage".utf8), 200)), .success((Data("garbage".utf8), 200))]
         let store = makeStore(loader, clock)
         await store.refreshIfNeeded()
         clock.advance(2 * 3600)
         await store.refreshIfNeeded()
-        XCTAssertEqual(store.rate(for: .krw)?.twdPerUnit, Decimal(string: "0.024432")!)
+        XCTAssertEqual(store.rate(for: .krw)?.twdPerUnit, precise)
         XCTAssertEqual(store.lastError, .malformedResponse)
     }
 
     func testCorruptedCacheIsIgnored() async {
         defaults.set(Data("junk".utf8), forKey: ExchangeRateStore.cacheKey(for: .krw))
-        let loader = FakeLoader()
-        let store = makeStore(loader, Clock(t0))
+        let store = makeStore(FakeLoader(), Clock(t0))
         XCTAssertEqual(store.availability(for: .krw), .unavailable)
-        _ = loader
     }
 
-    func testRequestSentIsPlain() async {
-        let loader = FakeLoader()
-        loader.results = [.success((json(next: t0.timeIntervalSince1970 + 86_400), 200))]
+    func testRequestsSentArePlain() async {
+        let loader = FakeLoader()   // 兩站都失敗，檢查兩個請求
         let store = makeStore(loader, Clock(t0))
         await store.refreshIfNeeded()
-        XCTAssertEqual(loader.requests.first?.url?.absoluteString, "https://open.er-api.com/v6/latest/KRW")
-        XCTAssertTrue((loader.requests.first?.allHTTPHeaderFields ?? [:]).isEmpty)
+        XCTAssertEqual(loader.requests.count, 2)
+        for r in loader.requests {
+            XCTAssertTrue((r.allHTTPHeaderFields ?? [:]).isEmpty)
+            XCTAssertNil(URLComponents(url: r.url!, resolvingAgainstBaseURL: false)?.queryItems)
+            XCTAssertNil(r.httpBody)
+        }
     }
 
     func testAvailableRatesDictionary() async {
         let loader = FakeLoader()
-        loader.results = [.success((json(next: t0.timeIntervalSince1970 + 86_400), 200))]
+        loader.results = [ok()]
         let store = makeStore(loader, Clock(t0))
         XCTAssertTrue(store.availableRates.isEmpty)
         await store.refreshIfNeeded()
-        XCTAssertEqual(store.availableRates[.krw]?.twdPerUnit, Decimal(string: "0.024432")!)
+        XCTAssertEqual(store.availableRates[.krw]?.twdPerUnit, precise)
     }
 }

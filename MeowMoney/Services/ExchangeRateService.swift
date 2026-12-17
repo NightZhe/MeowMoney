@@ -6,65 +6,77 @@ import Observation
 enum ExchangeRateError: Error, Equatable {
     /// 連不上、逾時、被中斷。
     case network
-    /// HTTP 429：來源會鎖 20 分鐘。
-    case rateLimited
+    /// 非 2xx 的 HTTP 狀態。
     case httpStatus(Int)
-    /// 來源回 `result: "error"`，附 `error-type`。
-    case apiError(String)
-    /// 回應裡沒有可用的 TWD 匯率（缺、非數字、<= 0）。
+    /// 回應裡沒有可用的 TWD 匯率（缺幣別、缺 twd、非數字、<= 0）。
     case missingRate
-    /// 不是預期的 JSON。
+    /// 不是預期的 JSON（含缺少或無法解析的資料日期）。
     case malformedResponse
 }
 
 // MARK: - API（純函式：組請求、解回應）
 
-/// ExchangeRate-API open endpoint（免金鑰）：`GET https://open.er-api.com/v6/latest/<外幣>`。
+/// fawazahmed0/currency-api（CC0-1.0，無流量限制、無標示要求）。
+/// 主站 jsDelivr CDN，備援 Cloudflare Pages；官方要求使用者自己做備援，主站失敗就換備援。
+/// 回應：`{"date":"2026-12-17","krw":{"twd":0.024513448,...}}`，沒有錯誤欄位、沒有下次更新時間。
 /// 請求不帶任何參數、識別碼、自訂 header、cookie，也不送使用者資料。
 enum ExchangeRateAPI {
-    static func url(for currency: Currency) -> URL {
-        URL(string: "https://open.er-api.com/v6/latest/\(currency.code)")!
+    /// 依序嘗試：[主站, 備援]。
+    static func urls(for currency: Currency) -> [URL] {
+        let code = currency.code.lowercased()
+        return [
+            "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/\(code).min.json",
+            "https://latest.currency-api.pages.dev/v1/currencies/\(code).min.json",
+        ].map { URL(string: $0)! }
     }
 
-    static func request(for currency: Currency) -> URLRequest {
-        var r = URLRequest(url: url(for: currency))
+    static func request(for url: URL) -> URLRequest {
+        var r = URLRequest(url: url)
         r.httpMethod = "GET"
         r.timeoutInterval = 10
         r.httpShouldHandleCookies = false
         return r
     }
 
-    /// 解析回應。HTTP 狀態先於內容判斷（429 的 body 不重要）。
+    /// 解析回應。HTTP 狀態先於內容判斷。`asOf` 為回應的 `date`（UTC 當天 00:00）。
     static func decode(data: Data, response: URLResponse, currency: Currency, now: Date) throws -> ExchangeRate {
-        if let http = response as? HTTPURLResponse {
-            if http.statusCode == 429 { throw ExchangeRateError.rateLimited }
-            guard (200..<300).contains(http.statusCode) else { throw ExchangeRateError.httpStatus(http.statusCode) }
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw ExchangeRateError.httpStatus(http.statusCode)
         }
-        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let dateText = obj["date"] as? String,
+              let asOf = utcDate(dateText) else {
             throw ExchangeRateError.malformedResponse
         }
-        guard let result = obj["result"] as? String else { throw ExchangeRateError.malformedResponse }
-        guard result == "success" else {
-            throw ExchangeRateError.apiError((obj["error-type"] as? String) ?? "unknown")
-        }
-        guard (obj["base_code"] as? String)?.uppercased() == currency.code else {
-            throw ExchangeRateError.malformedResponse
-        }
-        guard let rates = obj["rates"] as? [String: Any],
-              let number = rates[Currency.home.code] as? NSNumber,
+        guard let table = obj[currency.code.lowercased()] as? [String: Any],
+              let number = table[Currency.home.code.lowercased()] as? NSNumber,
               CFGetTypeID(number) != CFBooleanGetTypeID() else {
             throw ExchangeRateError.missingRate
         }
         let d = number.doubleValue
-        // Double 的 description 是最短可還原表示（0.024432），轉 Decimal 不會帶出二進位尾巴。
+        // Double 的 description 是最短可還原表示（0.024513448），轉 Decimal 不會帶出二進位尾巴。
         guard d.isFinite, d > 0, let rate = Decimal(string: "\(d)"), rate > 0 else {
             throw ExchangeRateError.missingRate
         }
-        func date(_ key: String) -> Date? {
-            (obj[key] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
-        }
-        return ExchangeRate(currency: currency, twdPerUnit: rate,
-                            asOf: date("time_last_update_unix"), nextUpdateAt: date("time_next_update_unix"))
+        return ExchangeRate(currency: currency, twdPerUnit: rate, asOf: asOf, nextUpdateAt: nil)
+    }
+
+    static var utcCalendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        return c
+    }
+
+    /// "yyyy-MM-dd" -> 該日 UTC 00:00；格式不符 nil。
+    static func utcDate(_ text: String) -> Date? {
+        let p = text.split(separator: "-", omittingEmptySubsequences: false)
+        guard p.count == 3, p[0].count == 4, p[1].count == 2, p[2].count == 2,
+              let y = Int(p[0]), let m = Int(p[1]), let d = Int(p[2]) else { return nil }
+        let cal = utcCalendar
+        guard let date = cal.date(from: DateComponents(year: y, month: m, day: d)),
+              cal.dateComponents([.year, .month, .day], from: date) == DateComponents(year: y, month: m, day: d)
+        else { return nil }
+        return date
     }
 }
 
@@ -98,32 +110,34 @@ struct URLSessionRateLoader: RateDataLoader {
 
 /// 匯率的快取與更新。`@Observable`，畫面讀 `availability(for:)`／`isLoading`／`lastError` 即可。
 ///
-/// 抓取節奏（來源每天更新一次，一小時內重抓會被計入限額，超限鎖 20 分鐘）：
+/// 更新節奏（來源資料每天更新一次、沒有下次更新時間、沒有流量限制）：
 /// - 沒快取：立刻抓。
-/// - 有快取：距上次成功抓取滿 1 小時，且已過來源的 `nextUpdateAt`（沒有該值則滿 6 小時）才重抓。
-/// - 失敗後 15 分鐘內不自動重抓；429 之後 25 分鐘內連手動重試都不送請求（鎖定時間會跨 app 重開）。
+/// - 快取的資料日期（UTC）已是今天：整天不再抓。
+/// - 資料日期落後：距上次成功抓取滿 1 小時才再試（來源可能還沒發佈今天的資料）。
+/// - 一次更新＝先試主站、失敗再試備援；兩個都失敗才算失敗，沿用舊快取，15 分鐘內不自動重試。
+/// - `retry()`（使用者按重試）略過失敗冷卻與日期判斷，但距上次成功抓取要滿 5 分鐘。
 @MainActor
 @Observable
 final class ExchangeRateStore {
     enum Availability: Equatable {
         /// 資料新鮮。
         case fresh(ExchangeRate)
-        /// 有資料但已過期或上次更新失敗，畫面應標示「匯率為 <asOf> 的資料」。
+        /// 有資料但落後超過一天或上次更新失敗，畫面應標示「匯率為 <asOf> 的資料」。
         case stale(ExchangeRate)
         /// 沒快取、也抓不到。畫面顯示「暫時無法使用／重試」，不提供內建匯率。
         case unavailable
     }
 
-    private struct Cached: Codable {
+    struct Cached: Codable {
         var rate: ExchangeRate
         var fetchedAt: Date
     }
 
     static let minRefetchInterval: TimeInterval = 3600
-    static let fallbackLifetime: TimeInterval = 6 * 3600
+    static let minManualInterval: TimeInterval = 5 * 60
     static let failureBackoff: TimeInterval = 15 * 60
-    static let rateLimitLock: TimeInterval = 25 * 60
-    static let blockedUntilKey = "MeowMoney.exchangeRate.blockedUntil"
+    /// 資料日期落後幾天以上算「過舊」。
+    static let staleDays = 2
 
     static func cacheKey(for currency: Currency) -> String { "MeowMoney.exchangeRate.cache.\(currency.code)" }
 
@@ -163,8 +177,7 @@ final class ExchangeRateStore {
 
     func availability(for currency: Currency) -> Availability {
         guard let c = cache[currency] else { return .unavailable }
-        let expired = now() >= expiry(of: c)
-        return (lastError != nil || expired) ? .stale(c.rate) : .fresh(c.rate)
+        return (lastError != nil || daysBehind(c) >= Self.staleDays) ? .stale(c.rate) : .fresh(c.rate)
     }
 
     // MARK: 更新
@@ -174,29 +187,28 @@ final class ExchangeRateStore {
         for c in Currency.foreign { await fetch(c, manual: false) }
     }
 
-    /// 使用者按「重試」。略過失敗冷卻，但仍遵守 429 鎖定與「距上次成功 1 小時」。
+    /// 使用者按「重試」。
     func retry() async {
         for c in Currency.foreign { await fetch(c, manual: true) }
     }
 
     // MARK: 內部
 
-    private func expiry(of c: Cached) -> Date {
-        c.rate.nextUpdateAt ?? c.fetchedAt.addingTimeInterval(Self.fallbackLifetime)
-    }
-
-    private var blockedUntil: Date {
-        Date(timeIntervalSince1970: defaults.double(forKey: Self.blockedUntilKey))
+    /// 資料日期（UTC）比今天（UTC）落後幾天；沒有資料日期視為很舊。
+    private func daysBehind(_ c: Cached) -> Int {
+        guard let asOf = c.rate.asOf else { return Int.max }
+        let cal = ExchangeRateAPI.utcCalendar
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: asOf), to: cal.startOfDay(for: now())).day ?? 0
+        return max(days, 0)
     }
 
     private func shouldFetch(_ currency: Currency, manual: Bool) -> Bool {
         let t = now()
-        if t < blockedUntil { return false }
         if !manual && t < nextAttemptAllowedAt { return false }
         guard let c = cache[currency] else { return true }
-        if t < c.fetchedAt.addingTimeInterval(Self.minRefetchInterval) { return false }
-        if manual { return true }
-        return t >= expiry(of: c)
+        if manual { return t >= c.fetchedAt.addingTimeInterval(Self.minManualInterval) }
+        if daysBehind(c) == 0 { return false }
+        return t >= c.fetchedAt.addingTimeInterval(Self.minRefetchInterval)
     }
 
     private func fetch(_ currency: Currency, manual: Bool) async {
@@ -204,26 +216,78 @@ final class ExchangeRateStore {
         isLoading = true
         defer { isLoading = false }
         let t = now()
-        do {
-            let (data, response) = try await loader.load(ExchangeRateAPI.request(for: currency))
-            let rate = try ExchangeRateAPI.decode(data: data, response: response, currency: currency, now: t)
-            let cached = Cached(rate: rate, fetchedAt: t)
-            cache[currency] = cached
-            if let encoded = try? JSONEncoder().encode(cached) {
-                defaults.set(encoded, forKey: Self.cacheKey(for: currency))
-            }
-            lastError = nil
-            nextAttemptAllowedAt = .distantPast
-        } catch {
-            let mapped = (error as? ExchangeRateError) ?? .network
-            lastError = mapped
-            if mapped == .rateLimited {
-                let until = t.addingTimeInterval(Self.rateLimitLock)
-                defaults.set(until.timeIntervalSince1970, forKey: Self.blockedUntilKey)
-                nextAttemptAllowedAt = until
-            } else {
-                nextAttemptAllowedAt = t.addingTimeInterval(Self.failureBackoff)
+        var failure: ExchangeRateError = .network
+        for url in ExchangeRateAPI.urls(for: currency) {
+            do {
+                let (data, response) = try await loader.load(ExchangeRateAPI.request(for: url))
+                let rate = try ExchangeRateAPI.decode(data: data, response: response, currency: currency, now: t)
+                let cached = Cached(rate: rate, fetchedAt: t)
+                cache[currency] = cached
+                if let encoded = try? JSONEncoder().encode(cached) {
+                    defaults.set(encoded, forKey: Self.cacheKey(for: currency))
+                }
+                lastError = nil
+                nextAttemptAllowedAt = .distantPast
+                return
+            } catch {
+                failure = (error as? ExchangeRateError) ?? .network
             }
         }
+        lastError = failure
+        nextAttemptAllowedAt = t.addingTimeInterval(Self.failureBackoff)
     }
 }
+
+// MARK: - DEBUG 驗收用：用啟動參數重現「無匯率／離線／過舊」
+
+#if DEBUG
+/// 只存在於 DEBUG build。啟動參數 `-MMRateDebug <none|offlineCached|stale>`：
+/// - `none`：沒有快取、兩個來源都抓不到 -> 無匯率（重試也失敗）
+/// - `offlineCached`：有昨天的快取、抓取失敗 -> 離線沿用舊資料
+/// - `stale`：快取資料日期是 4 天前、抓取失敗 -> 匯率過舊
+/// 使用獨立的 UserDefaults suite（每次啟動先清空），不碰真實快取；網路層一律失敗，不連網。
+enum ExchangeRateDebug {
+    enum Mode: String {
+        case noRate = "none"
+        case offlineCached, stale
+    }
+
+    static let argumentName = "-MMRateDebug"
+    static let suiteName = "MeowMoney.rateDebug"
+
+    /// 解析啟動參數；沒有、值不認得都回 nil（走正常路徑）。
+    static func mode(from arguments: [String]) -> Mode? {
+        guard let i = arguments.firstIndex(of: argumentName), i + 1 < arguments.count else { return nil }
+        return Mode(rawValue: arguments[i + 1])
+    }
+
+    struct AlwaysFailLoader: RateDataLoader {
+        func load(_ request: URLRequest) async throws -> (Data, URLResponse) {
+            throw URLError(.notConnectedToInternet)
+        }
+    }
+
+    @MainActor
+    static func makeStore(mode: Mode, now: Date = Date()) -> ExchangeRateStore {
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let daysAgo: Int? = {
+            switch mode {
+            case .noRate: return nil
+            case .offlineCached: return 1
+            case .stale: return 4
+            }
+        }()
+        if let daysAgo {
+            let cal = ExchangeRateAPI.utcCalendar
+            let asOf = cal.date(byAdding: .day, value: -daysAgo, to: cal.startOfDay(for: now))!
+            let cached = ExchangeRateStore.Cached(
+                rate: ExchangeRate(currency: .krw, twdPerUnit: Decimal(string: "0.024513448")!,
+                                   asOf: asOf, nextUpdateAt: nil),
+                fetchedAt: now.addingTimeInterval(-2 * 3600))   // 已超過 1 小時，啟動時會嘗試抓取並失敗
+            defaults.set(try? JSONEncoder().encode(cached), forKey: ExchangeRateStore.cacheKey(for: .krw))
+        }
+        return ExchangeRateStore(loader: AlwaysFailLoader(), defaults: defaults, now: { Date() })
+    }
+}
+#endif
