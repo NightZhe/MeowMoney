@@ -31,7 +31,7 @@ enum CurrencyDisplayFormat {
     /// 過濾後、尚未加千分位的純文字（只含數字與至多一個小數點）。
     /// - 台幣：數字與第一個「.」，上限 12 個字元（含小數點）。
     /// - 韓元：只留數字、去前導 0、最多 10 位；「.」鍵無作用。
-    static func keptText(_ raw: String, for currency: Currency) -> String {
+    static func keptText(_ raw: String, for currency: Currency, capped: Bool = true) -> String {
         if currency == .home {
             var kept = ""
             var seenDot = false
@@ -43,36 +43,48 @@ enum CurrencyDisplayFormat {
                     kept.append(ch)
                 }
             }
-            kept = String(kept.prefix(twdInputMaxLength))
+            if capped { kept = String(kept.prefix(twdInputMaxLength)) }
             // 開頭就打「.」視為「0.」，不讓畫面停在一個存不了的「.5」。
             return kept.hasPrefix(".") ? "0" + kept : kept
         }
         var digits = raw.filter { $0.isASCII && $0.isNumber }
         while digits.count > 1, digits.first == "0" { digits.removeFirst() }
-        return String(digits.prefix(krwInputMaxDigits))
+        return capped ? String(digits.prefix(krwInputMaxDigits)) : digits
     }
 
-    /// 這次輸入（含貼上）結果是否在該幣別的上限內。超過就整個拒絕，不默默截斷。
-    /// - 台幣：最多 12 個字元（數字加小數點）、至多一個小數點、小數最多 2 位。
-    /// - 韓元：去前導 0 後最多 10 位；「.」與其他字元不算內容（直接忽略）。
-    static func isAcceptable(_ raw: String, for currency: Currency) -> Bool {
-        if currency == .home {
-            let kept = raw.filter { ($0.isASCII && $0.isNumber) || $0 == "." }
-            if kept.count > twdInputMaxLength { return false }
-            let parts = kept.split(separator: ".", omittingEmptySubsequences: false)
-            if parts.count > 2 { return false }
-            if parts.count == 2, parts[1].count > twdInputMaxFractionDigits { return false }
-            return true
-        }
-        var digits = raw.filter { $0.isASCII && $0.isNumber }
-        while digits.count > 1, digits.first == "0" { digits.removeFirst() }
-        return digits.count <= krwInputMaxDigits
+    /// 有效內容的長度：台幣是數字加小數點的個數，韓元是去前導 0 後的位數。
+    static func significantLength(_ raw: String, for currency: Currency) -> Int {
+        keptText(raw, for: currency, capped: false).count
+    }
+
+    /// 結構是否合法：台幣至多一個小數點、小數最多 2 位。韓元沒有結構限制（「.」直接忽略）。
+    static func isStructurallyValid(_ raw: String, for currency: Currency) -> Bool {
+        guard currency == .home else { return true }
+        let kept = raw.filter { ($0.isASCII && $0.isNumber) || $0 == "." }
+        let parts = kept.split(separator: ".", omittingEmptySubsequences: false)
+        if parts.count > 2 { return false }
+        if parts.count == 2, parts[1].count > twdInputMaxFractionDigits { return false }
+        return true
+    }
+
+    /// 長度是否在上限內（台幣 12 個字元、韓元 10 位）。
+    static func isWithinLengthLimit(_ raw: String, for currency: Currency) -> Bool {
+        significantLength(raw, for: currency) <= (currency == .home ? twdInputMaxLength : krwInputMaxDigits)
+    }
+
+    /// 這次編輯是否放行。上限只擋「讓有效長度變長」的編輯：
+    /// 刪除、等長或更短的覆蓋一律放行，即使目前內容已經超過上限
+    /// （切換幣別換算出來的、編輯舊帳或語音辨識帶進來的值），使用者才刪得掉、刪回上限內。
+    static func allowsEdit(from old: String, to new: String, for currency: Currency) -> Bool {
+        guard isStructurallyValid(new, for: currency) else { return false }
+        if isWithinLengthLimit(new, for: currency) { return true }
+        return significantLength(new, for: currency) <= significantLength(old, for: currency)
     }
 
     /// 把鍵盤送進來的文字整理成該幣別該有的樣子；每次輸入／刪除都會重排千分位
     /// （例：刪掉一位後的「327,43」會變成「32,743」）。整數部分加逗號，小數照打。
-    static func sanitized(_ raw: String, for currency: Currency) -> String {
-        let kept = keptText(raw, for: currency)
+    static func sanitized(_ raw: String, for currency: Currency, capped: Bool = true) -> String {
+        let kept = keptText(raw, for: currency, capped: capped)
         let parts = kept.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
         let integer = grouped(String(parts.first ?? ""))
         return parts.count == 2 ? integer + "." + parts[1] : integer
@@ -120,10 +132,12 @@ enum CurrencyDisplayFormat {
 
         let prefix = ns.substring(to: range.location)
         let suffix = ns.substring(from: range.location + range.length)
-        guard isAcceptable(prefix + replacement + suffix, for: currency) else { return nil }
-        let formatted = sanitized(prefix + replacement + suffix, for: currency)
-        let keptTotal = keptText(prefix + replacement + suffix, for: currency).count
-        let keptLeft = min(keptText(prefix + replacement, for: currency).count, keptTotal)
+        let raw = prefix + replacement + suffix
+        guard allowsEdit(from: old, to: raw, for: currency) else { return nil }
+        // 放行的編輯可能仍超過上限（只是沒變長），這裡不能再截斷，否則會吃掉使用者的數字。
+        let formatted = sanitized(raw, for: currency, capped: false)
+        let keptTotal = keptText(raw, for: currency, capped: false).count
+        let keptLeft = min(keptText(prefix + replacement, for: currency, capped: false).count, keptTotal)
         return Edit(text: formatted, caret: offset(in: formatted, afterKept: keptLeft))
     }
 

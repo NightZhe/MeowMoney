@@ -156,4 +156,40 @@ final class CurrencyDisplayFormatTests: XCTestCase {
     func testKRWDotIsIgnoredAndCaretStays() {
         XCTAssertEqual(edit("8,000", at: 1, with: "."), CurrencyDisplayFormat.Edit(text: "8,000", caret: 1))
     }
+
+    // MARK: - 已超過上限的既有值（切換換算、舊帳、辨識帶進來）
+
+    /// 台幣 111,111,115,123 切到韓元會顯示 13 位，超過 10 位上限；仍要能刪、能改。
+    func testOverLimitValueCanBeDeletedFromEnd() {
+        let over = "111,111,115,123"                       // 12 位，KRW 上限 10
+        let result = edit(over, at: 14, length: 1, with: "")
+        XCTAssertEqual(result?.text, "11,111,111,512")
+    }
+
+    func testOverLimitValueCanBeDeletedInMiddle() {
+        XCTAssertEqual(edit("111,111,115,123", at: 4, length: 1, with: "")?.text, "11,111,115,123")
+    }
+
+    func testOverLimitOverwriteWithSameOrShorterIsAllowed() {
+        XCTAssertEqual(edit("111,111,115,123", at: 0, length: 1, with: "9")?.text, "911,111,115,123")   // 等長
+        XCTAssertNotNil(edit("111,111,115,123", at: 0, length: 3, with: "9"))                              // 更短
+    }
+
+    func testOverLimitStillRejectsLongerInput() {
+        XCTAssertNil(edit("111,111,115,123", at: 15, with: "9"))
+        XCTAssertNil(edit("111,111,115,123", at: 3, with: "99"))
+    }
+
+    func testOverLimitDeleteDoesNotTruncateDigits() {
+        // 超限狀態下刪一位後仍是 13 位：不可被截成 10 位
+        let result = edit("11,111,111,115,123", at: 17, length: 1, with: "")
+        XCTAssertEqual(result?.text, "1,111,111,111,512")
+    }
+
+    func testOverLimitReturnsToNormalOnceWithinLimit() {
+        // 11 位刪到 10 位後，再輸入又受上限管
+        let ten = edit("11,111,111,111", at: 13, length: 1, with: "")?.text
+        XCTAssertEqual(ten, "1,111,111,111")
+        XCTAssertNil(edit(ten ?? "", at: 13, with: "5"))
+    }
 }
