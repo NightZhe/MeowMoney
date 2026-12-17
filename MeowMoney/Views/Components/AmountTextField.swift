@@ -57,6 +57,11 @@ struct AmountTextField: UIViewRepresentable {
         return CGSize(width: proposal.width ?? uiView.intrinsicContentSize.width, height: ceil(height))
     }
 
+    /// 輸入框被移出畫面（存檔後換成「記好了」）時主動收鍵盤，否則鍵盤會殘留到整張 sheet 收掉。
+    static func dismantleUIView(_ field: UITextField, coordinator: Coordinator) {
+        field.resignFirstResponder()
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     final class Coordinator: NSObject, UITextFieldDelegate {
@@ -65,12 +70,16 @@ struct AmountTextField: UIViewRepresentable {
         init(_ parent: AmountTextField) { self.parent = parent }
 
         func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
-            let edit = CurrencyDisplayFormat.applyEdit(
+            guard let edit = CurrencyDisplayFormat.applyEdit(
                 old: textField.text ?? "",
                 range: range,
                 replacement: string,
                 currency: parent.currency
-            )
+            ) else {
+                // 超過位數／小數上限：整個拒絕，原文字與游標不動，給一下輕微回饋。
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                return false
+            }
             textField.text = edit.text
             if let position = textField.position(from: textField.beginningOfDocument, offset: edit.caret) {
                 textField.selectedTextRange = textField.textRange(from: position, to: position)

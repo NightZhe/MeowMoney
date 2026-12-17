@@ -905,6 +905,7 @@ struct EntrySheet: View {
     }
 
     private func handleEntrySave() {
+        amountFocused = false
         if let index = editingCardIndex {
             multiDrafts?[index] = draft
             editingCardIndex = nil
@@ -915,6 +916,7 @@ struct EntrySheet: View {
 
     private func save() {
         guard case .success(let saved) = draft.amountInput.savedAmount() else { return }
+        amountFocused = false
         switch mode {
         case .voice, .manual:
             let expense = Expense(

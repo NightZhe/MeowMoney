@@ -8,6 +8,8 @@ enum CurrencyDisplayFormat {
     static let twdInputMaxLength = 12
     /// 韓元輸入整數位數上限（設計規格 §1.3）。
     static let krwInputMaxDigits = 10
+    /// 台幣輸入允許的小數位數上限（與 `Currency.maxInputFractionDigits` 一致，輸入層就擋）。
+    static let twdInputMaxFractionDigits = Currency.twd.maxInputFractionDigits
     /// 匯率顯示的小數位數（只用於顯示，儲存與計算用完整精度）。
     static let rateFractionDigits = 4
 
@@ -41,12 +43,30 @@ enum CurrencyDisplayFormat {
                     kept.append(ch)
                 }
             }
-            return String(kept.prefix(twdInputMaxLength))
+            kept = String(kept.prefix(twdInputMaxLength))
+            // 開頭就打「.」視為「0.」，不讓畫面停在一個存不了的「.5」。
+            return kept.hasPrefix(".") ? "0" + kept : kept
         }
         var digits = raw.filter { $0.isASCII && $0.isNumber }
-        digits = String(digits.prefix(krwInputMaxDigits))
         while digits.count > 1, digits.first == "0" { digits.removeFirst() }
-        return digits
+        return String(digits.prefix(krwInputMaxDigits))
+    }
+
+    /// 這次輸入（含貼上）結果是否在該幣別的上限內。超過就整個拒絕，不默默截斷。
+    /// - 台幣：最多 12 個字元（數字加小數點）、至多一個小數點、小數最多 2 位。
+    /// - 韓元：去前導 0 後最多 10 位；「.」與其他字元不算內容（直接忽略）。
+    static func isAcceptable(_ raw: String, for currency: Currency) -> Bool {
+        if currency == .home {
+            let kept = raw.filter { ($0.isASCII && $0.isNumber) || $0 == "." }
+            if kept.count > twdInputMaxLength { return false }
+            let parts = kept.split(separator: ".", omittingEmptySubsequences: false)
+            if parts.count > 2 { return false }
+            if parts.count == 2, parts[1].count > twdInputMaxFractionDigits { return false }
+            return true
+        }
+        var digits = raw.filter { $0.isASCII && $0.isNumber }
+        while digits.count > 1, digits.first == "0" { digits.removeFirst() }
+        return digits.count <= krwInputMaxDigits
     }
 
     /// 把鍵盤送進來的文字整理成該幣別該有的樣子；每次輸入／刪除都會重排千分位
@@ -80,9 +100,11 @@ enum CurrencyDisplayFormat {
     /// 並把游標放在「邏輯上正確」的位置：游標左邊的有效字元（數字、小數點）個數不變，
     /// 重排加減的逗號不算。這樣在任何位置插入、刪除、選取覆蓋、貼上都不會讓游標跳到最尾。
     ///
+    /// 超過位數／小數上限時回傳 nil：呼叫方整個拒絕這次輸入，原文字與游標都不動。
+    ///
     /// 特例：只刪到一個逗號（例如游標在逗號右邊按倒退）時，改成刪掉逗號左邊那個數字，
     /// 否則逗號會被重排補回來、看起來像鍵壞了。
-    static func applyEdit(old: String, range: NSRange, replacement: String, currency: Currency) -> Edit {
+    static func applyEdit(old: String, range: NSRange, replacement: String, currency: Currency) -> Edit? {
         let ns = old as NSString
         var range = range
         if range.location + range.length > ns.length {
@@ -98,6 +120,7 @@ enum CurrencyDisplayFormat {
 
         let prefix = ns.substring(to: range.location)
         let suffix = ns.substring(from: range.location + range.length)
+        guard isAcceptable(prefix + replacement + suffix, for: currency) else { return nil }
         let formatted = sanitized(prefix + replacement + suffix, for: currency)
         let keptTotal = keptText(prefix + replacement + suffix, for: currency).count
         let keptLeft = min(keptText(prefix + replacement, for: currency).count, keptTotal)

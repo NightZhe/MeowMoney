@@ -35,7 +35,10 @@ struct CurrencyAmountCard: View {
         static let revealFromOpacity = 0.3
         static let revealDuration = 0.18
         static let reduceMotionFade = 0.12
-        static let caretRoom: CGFloat = 4
+        /// 輸入框寬度比隱形 Text 多留的餘裕：UITextField 排字比 SwiftUI Text 略寬，
+        /// 少了它短數字（1～2 位）會被 adjustsFontSizeToFitWidth 縮小；右側多留給游標。
+        static let fieldSlackLeading: CGFloat = 4
+        static let fieldSlackTrailing: CGFloat = 12
         static let minTouch: CGFloat = 44
     }
 
@@ -162,7 +165,8 @@ struct CurrencyAmountCard: View {
                 .font(MM.font(44, .heavy, relativeTo: .largeTitle))
                 .lineLimit(1)
                 .minimumScaleFactor(0.4)
-                .padding(.trailing, Metric.caretRoom)
+                .padding(.leading, Metric.fieldSlackLeading)
+                .padding(.trailing, Metric.fieldSlackTrailing)
                 .opacity(0)
                 .accessibilityHidden(true)
                 .overlay { amountField }
