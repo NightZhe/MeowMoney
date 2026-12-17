@@ -76,12 +76,23 @@ struct ExpenseDetailSheet: View {
                 Spacer()
             }
 
-            Text(Money.signed(expense.amount, isIncome: expense.isIncome))
-                .font(MM.font(34, .heavy, relativeTo: .largeTitle))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.55)
-                .foregroundStyle(expense.isIncome ? MM.income : MM.expense)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(Money.signed(expense.amount, isIncome: expense.isIncome))
+                    .font(MM.font(34, .heavy, relativeTo: .largeTitle))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                    .foregroundStyle(expense.isIncome ? MM.income : MM.expense)
+
+                if let original = foreignOriginal {
+                    // 大金額維持台幣（會入帳的數字），原額與當時匯率放正下方。
+                    Text("\(Money.symbolString(original.amount, in: original.currency)) · 當時匯率 \(CurrencyDisplayFormat.rateString(original.rate))")
+                        .font(MM.font(15, .medium, relativeTo: .subheadline))
+                        .monospacedDigit()
+                        .foregroundStyle(MM.textSecondary)
+                        .accessibilityLabel("原額 \(Money.string(original.amount, in: original.currency)) \(original.currency.chineseName)，當時匯率 \(CurrencyDisplayFormat.rateString(original.rate))")
+                }
+            }
 
             if !normalizedNote.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
@@ -120,7 +131,20 @@ struct ExpenseDetailSheet: View {
             Text(expense.date.formatted(.dateTime.year().month().day().hour().minute().locale(Locale(identifier: "zh_TW"))))
                 .font(MM.font(13, .medium, relativeTo: .footnote))
                 .foregroundStyle(MM.textSecondary)
+
+            if foreignOriginal != nil, RateAttributionLink.isEnabled {
+                // 這個畫面顯示了來自匯率服務的數字，依服務條款要標示來源。
+                RateAttributionLink()
+            }
         }
+    }
+
+    /// 只有存了外幣原額＋匯率的帳才有；其餘畫面零變動。
+    private var foreignOriginal: (amount: Decimal, currency: Currency, rate: Decimal)? {
+        guard let currency = expense.originalCurrency,
+              let amount = expense.originalAmount,
+              let rate = expense.exchangeRate else { return nil }
+        return (amount, currency, rate)
     }
 
     private var transcriptSection: some View {
@@ -324,7 +348,8 @@ struct ExpenseDetailSheet: View {
         guard let amount = result.amount else { return }
         // 只套用「重新解析」修正得了的欄位；`expense.date` 不動——重新解析只修正
         // 解析錯誤，不重新猜日期，日期異動屬於「手動修正」的責任範圍（§1.3 第 4 點）。
-        expense.amount = amount
+        // 台幣被改了，韓元原額與匯率就對不上：一律走單一入口，一併清掉。
+        expense.setTWDAmount(amount)
         expense.category = result.category
         expense.note = result.note
         try? context.save()
