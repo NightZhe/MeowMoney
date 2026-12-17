@@ -47,6 +47,16 @@ final class Expense {
         self.exchangeRate = exchangeRate
     }
 
+    /// 【單一入口】直接改台幣金額（例如明細頁「重新解析→套用」）時一律走這裡：
+    /// 設定台幣金額，同時清掉韓元原額／幣別代碼／匯率，避免台幣與原額對不上。
+    /// 只改 `amount` 而不清原額是 bug。
+    func setTWDAmount(_ newAmount: Decimal) {
+        amount = newAmount
+        originalAmount = nil
+        originalCurrencyCode = nil
+        exchangeRate = nil
+    }
+
     /// 原額的幣別；沒有原額或代碼不認得時為 nil。
     var originalCurrency: Currency? {
         originalCurrencyCode.flatMap { Currency(code: $0) }
