@@ -39,7 +39,18 @@
 ## 四、第三方服務
 
 本 App **未整合任何第三方 SDK**，包含但不限於廣告、分析、當機回報、社群登入服務。
-唯一涉及的外部服務是上述第三點所說的 Apple 內建語音辨識。
+涉及的外部服務只有兩項：上述第三點所說的 Apple 內建語音辨識，以及下面的匯率查詢。
+
+**匯率查詢（韓元／台幣換算）**
+
+1. 為了在記帳時把韓元換算成台幣，本 App 會連線到 ExchangeRate-API
+   （<https://www.exchangerate-api.com>）下載當日的公開匯率表，一天最多下載數次，
+   結果會暫存在你的裝置上。
+2. **這個連線不會送出你的任何資料**——不包含帳目、金額、備註，也不包含任何帳號或裝置識別碼。
+   本 App 只是下載一份所有人都拿到相同內容的匯率表，換算是在你的手機上完成的。
+3. 和任何網路連線一樣，該服務會看到你連線當下的 IP 位址。該服務對此的處理，
+   適用其隱私政策：<https://www.exchangerate-api.com/privacy>
+4. 沒有網路時，本 App 會使用上次下載的匯率；記帳、帳本與統計功能不受影響。
 
 ## 五、兒童隱私
 
@@ -97,8 +108,18 @@ entries by typing, and the ledger and statistics features are unaffected.
 
 ## 4. Third-party services
 
-MeowMoney integrates **no third-party SDKs** of any kind. The only external service involved is
-Apple's built-in speech recognition described above.
+MeowMoney integrates **no third-party SDKs** of any kind. Only two external services are involved:
+Apple's built-in speech recognition described above, and the exchange-rate lookup below.
+
+**Exchange rates (KRW / TWD conversion).** To convert Korean won amounts into New Taiwan dollars,
+MeowMoney downloads the day's public exchange-rate table from ExchangeRate-API
+(<https://www.exchangerate-api.com>), at most a few times a day, and caches it on your device.
+**This request carries none of your data** — no entries, amounts, or notes, and no account or
+device identifier. The app only downloads a rate table that is identical for everyone; the
+conversion itself happens on your phone. As with any network connection, the service sees your IP
+address at the time of the request; its handling of that is governed by its privacy policy at
+<https://www.exchangerate-api.com/privacy>. When offline, the app uses the last downloaded rates;
+entry, ledger, and statistics features are unaffected.
 
 ## 5. Children's privacy
 
