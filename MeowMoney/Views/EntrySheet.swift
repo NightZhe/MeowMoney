@@ -6,24 +6,32 @@ import AVFoundation
 
 /// 可編輯的一筆帳（尚未寫入資料庫）。
 struct EntryDraft {
-    var amountText: String = ""
+    /// 雙幣別金額欄狀態（基準幣別、顯示幣別、匯率）。存檔一律走 `savedAmount()`。
+    var amountInput: CurrencyAmountInput
     var category: ExpenseCategory = .food
     var note: String = ""
     var date: Date = Date()
     var isIncome: Bool = false
     var transcript: String = ""
 
-    var amount: Decimal? {
-        let cleaned = amountText.replacingOccurrences(of: ",", with: "")
-            .trimmingCharacters(in: .whitespaces)
-        guard !cleaned.isEmpty, let value = Decimal(string: cleaned), value > 0 else { return nil }
-        return value
+    /// 能存檔時的台幣金額；沒填、無效、換算後不到 NT$ 1 都是 nil。
+    var twdAmount: Decimal? {
+        if case .success(let saved) = amountInput.savedAmount() { return saved.twdAmount }
+        return nil
     }
 
-    init() {}
+    /// 顯示或基準任一為外幣：這張表單的匯率就凍結，背景更新不在使用者眼前改數字（規格 §3.5）。
+    var involvesForeignCurrency: Bool {
+        amountInput.displayCurrency != .home || amountInput.baseCurrency != .home
+    }
 
-    init(parsed: ParsedEntry) {
-        amountText = parsed.amount.map { Money.string($0) } ?? ""
+    init(rates: [Currency: ExchangeRate] = [:]) {
+        amountInput = CurrencyAmountInput(rates: rates)
+    }
+
+    /// 語音／打字辨識出的金額一律當台幣（不改 `ExpenseParser`）。
+    init(parsed: ParsedEntry, rates: [Currency: ExchangeRate] = [:]) {
+        amountInput = CurrencyAmountInput(twdAmount: parsed.amount, rates: rates)
         category = parsed.category
         note = parsed.note
         date = parsed.date
@@ -32,8 +40,8 @@ struct EntryDraft {
     }
 
     /// 「手動修正」用既有值初始化，不是 parse 結果（階段2-3規格 §1.4）。
-    init(expense: Expense) {
-        amountText = Money.string(expense.amount)
+    init(expense: Expense, currentRates: [Currency: ExchangeRate] = [:]) {
+        amountInput = CurrencyAmountInput(expense: expense, currentRates: currentRates)
         category = expense.category
         note = expense.note
         date = expense.date
@@ -56,6 +64,7 @@ struct EntrySheet: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(ExchangeRateStore.self) private var rateStore
 
     @State private var recognizer = SpeechRecognizer()
     @State private var stage: Stage = .listening
@@ -63,7 +72,7 @@ struct EntrySheet: View {
     @State private var typedText: String = ""
     @State private var detent: PresentationDetent = .medium
     @State private var showDatePicker = false
-    @FocusState private var amountFocused: Bool
+    @State private var amountFocused = false
     /// ③ 完全聽不懂：解析不出金額時，在 editingView 頂部提示「用鍵盤補上」。
     /// 只在語音／打字辨識結果本身沒有金額時觸發（`.manual`／`.edit` 都不該顯示這個）；
     /// 一旦使用者開始輸入金額（哪怕金額還無效）就收掉，不用等到金額有效才消失
@@ -106,6 +115,9 @@ struct EntrySheet: View {
         .presentationCornerRadius(MM.R.xl)
         .onAppear(perform: setUp)
         .onDisappear { recognizer.cancel() }
+        .task { await rateStore.refreshIfNeeded() }
+        // 匯率後到：只餵給還沒用到外幣的表單；用到外幣的凍結不動（`syncRates`）。
+        .onChange(of: rateStore.availableRates) { _, rates in syncRates(rates) }
         .onChange(of: scenePhase) { _, newPhase in
             // 聆聽中被切到背景（切別的 App／接電話）：不能假裝還在錄音，先取消收工，
             // 回前景後畫面停在 .listening 但顯示「已暫停」文案（見 promptText）。
@@ -120,13 +132,15 @@ struct EntrySheet: View {
     private func setUp() {
         switch mode {
         case .manual:
+            draft = EntryDraft(rates: rateStore.availableRates)
             stage = .editing
             detent = .large
         case .edit(let expense):
-            draft = EntryDraft(expense: expense)
+            draft = EntryDraft(expense: expense, currentRates: rateStore.availableRates)
             stage = .editing
             detent = .large
         case .voice:
+            draft = EntryDraft(rates: rateStore.availableRates)
             stage = .listening
             detent = .medium
             wasInterruptedByBackground = false
@@ -146,7 +160,7 @@ struct EntrySheet: View {
         case 0:
             // 完全解析不出東西：沿用③的呈現，空殼 draft 走進現有單筆表單，不新增畫面
             // （規格 §3.1 分支 1）。
-            var empty = EntryDraft()
+            var empty = EntryDraft(rates: rateStore.availableRates)
             empty.category = .other
             empty.transcript = text
             draft = empty
@@ -161,7 +175,7 @@ struct EntrySheet: View {
         case 1:
             // 只解析出一筆：退回單筆流程，跟今天的體驗完全一樣（附錄定案，規格 §3.2 選 A）。
             let parsed = results[0]
-            draft = EntryDraft(parsed: parsed)
+            draft = EntryDraft(parsed: parsed, rates: rateStore.availableRates)
             multiDrafts = nil
             showAmountHint = parsed.amount == nil
             withAnimation(MM.bouncy) {
@@ -175,7 +189,7 @@ struct EntrySheet: View {
         default:
             // 07：一句話多筆，新增確認卡清單（規格 §3.3）。
             multiEntryRawText = text
-            multiDrafts = results.map { EntryDraft(parsed: $0) }
+            multiDrafts = results.map { EntryDraft(parsed: $0, rates: rateStore.availableRates) }
             editingCardIndex = nil
             showAmountHint = false
             withAnimation(MM.bouncy) {
@@ -183,6 +197,18 @@ struct EntrySheet: View {
                 detent = .large
             }
         }
+    }
+
+    /// 新匯率只餵給還沒用到外幣的草稿；用到外幣的（含釘住舊匯率的編輯）維持原匯率。
+    private func syncRates(_ rates: [Currency: ExchangeRate]) {
+        if !draft.involvesForeignCurrency {
+            draft.amountInput.updateRates(rates)
+        }
+        guard var drafts = multiDrafts else { return }
+        for index in drafts.indices where !drafts[index].involvesForeignCurrency {
+            drafts[index].amountInput.updateRates(rates)
+        }
+        multiDrafts = drafts
     }
 
     // MARK: - 權限
@@ -406,7 +432,7 @@ struct EntrySheet: View {
                     }
 
                     typeToggle
-                    amountField
+                    CurrencyAmountCard(input: $draft.amountInput, isIncome: draft.isIncome, focus: $amountFocused)
                     categoryPicker
 
                     VStack(alignment: .leading, spacing: 10) {
@@ -429,6 +455,10 @@ struct EntrySheet: View {
             .scrollDismissesKeyboard(.interactively)
 
             entrySaveBar
+        }
+        // 一旦開始輸入就收掉提示，不用等到金額有效才消失（規格 §2.3）。
+        .onChange(of: draft.amountInput.baseText) { _, text in
+            if showAmountHint, !text.isEmpty { showAmountHint = false }
         }
     }
 
@@ -478,7 +508,7 @@ struct EntrySheet: View {
     }
 
     private func multiEntryCard(_ entryDraft: EntryDraft, index: Int) -> some View {
-        let hasAmount = entryDraft.amount != nil
+        let hasAmount = entryDraft.twdAmount != nil
         return HStack(spacing: 14) {
             HStack(spacing: 14) {
                 ZStack {
@@ -505,12 +535,19 @@ struct EntrySheet: View {
 
                 Spacer(minLength: 8)
 
-                Group {
-                    if let amount = entryDraft.amount {
+                VStack(alignment: .trailing, spacing: 2) {
+                    if let amount = entryDraft.twdAmount {
                         Text(Money.signed(amount, isIncome: entryDraft.isIncome))
                             .font(MM.font(22, .bold, relativeTo: .body))
                             .monospacedDigit()
                             .foregroundStyle(entryDraft.isIncome ? MM.income : MM.expense)
+                        // 韓元來源的卡片多一行原額，一次存多筆前最後對帳用（規格 §5）。
+                        if let original = originalLabel(entryDraft) {
+                            Text(original)
+                                .font(MM.font(12, .medium, relativeTo: .caption))
+                                .monospacedDigit()
+                                .foregroundStyle(MM.textSecondary)
+                        }
                     } else {
                         Text("未填金額")
                             .font(MM.font(13, .medium, relativeTo: .footnote))
@@ -558,7 +595,21 @@ struct EntrySheet: View {
     }
 
     private func amountAccessibilityLabel(_ entryDraft: EntryDraft) -> String {
-        entryDraft.amount.map { Money.signed($0, isIncome: entryDraft.isIncome) + " 元" } ?? "未填金額"
+        guard let amount = entryDraft.twdAmount else { return "未填金額" }
+        var label = Money.signed(amount, isIncome: entryDraft.isIncome) + " 元"
+        if case .success(let saved) = entryDraft.amountInput.savedAmount(),
+           let original = saved.originalAmount, let currency = saved.originalCurrencyCode.flatMap({ Currency(code: $0) }) {
+            label += "，原額 \(Money.string(original, in: currency)) \(currency.chineseName)"
+        }
+        return label
+    }
+
+    /// 韓元基準的卡片才有：例 `₩8,000`。
+    private func originalLabel(_ entryDraft: EntryDraft) -> String? {
+        guard case .success(let saved) = entryDraft.amountInput.savedAmount(),
+              let original = saved.originalAmount,
+              let currency = saved.originalCurrencyCode.flatMap({ Currency(code: $0) }) else { return nil }
+        return Money.symbolString(original, in: currency)
     }
 
     /// 全部卡片刪光：卡片清單區改顯示空狀態＋兩個動作，不留下不能動作的空白區塊
@@ -593,8 +644,8 @@ struct EntrySheet: View {
     }
 
     private func multiSaveBar(_ drafts: [EntryDraft]) -> some View {
-        let total = drafts.reduce(Decimal(0)) { $0 + ($1.amount ?? 0) }
-        let disabled = drafts.isEmpty || drafts.contains { $0.amount == nil }
+        let total = drafts.reduce(Decimal(0)) { $0 + ($1.twdAmount ?? 0) }
+        let disabled = drafts.isEmpty || drafts.contains { $0.twdAmount == nil }
         return HStack(spacing: 12) {
             Button {
                 dismiss()
@@ -641,16 +692,19 @@ struct EntrySheet: View {
 
     private func saveAllMultiDrafts() {
         guard let drafts = multiDrafts, !drafts.isEmpty,
-              !drafts.contains(where: { $0.amount == nil }) else { return }
+              !drafts.contains(where: { $0.twdAmount == nil }) else { return }
         for entryDraft in drafts {
-            guard let amount = entryDraft.amount else { continue }
+            guard case .success(let saved) = entryDraft.amountInput.savedAmount() else { continue }
             let expense = Expense(
-                amount: amount,
+                amount: saved.twdAmount,
                 category: entryDraft.isIncome ? .income : entryDraft.category,
                 note: entryDraft.note,
                 date: entryDraft.date,
                 isIncome: entryDraft.isIncome,
-                transcript: entryDraft.transcript
+                transcript: entryDraft.transcript,
+                originalAmount: saved.originalAmount,
+                originalCurrencyCode: saved.originalCurrencyCode,
+                exchangeRate: saved.exchangeRate
             )
             context.insert(expense)
         }
@@ -773,45 +827,6 @@ struct EntrySheet: View {
         .background(Capsule().fill(MM.surfaceCard))
     }
 
-    private var amountField: some View {
-        VStack(spacing: 6) {
-            Text(draft.isIncome ? "收入金額" : "花了多少")
-                .font(MM.font(12, .medium, relativeTo: .caption))
-                .tracking(1.2) // +10%
-                .foregroundStyle(MM.textTertiary)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("$")
-                    .font(MM.font(26, .bold, relativeTo: .title2))
-                    .foregroundStyle(MM.textSecondary)
-                // `.fixedSize(horizontal: true)` 曾經讓這顆 TextField 永遠用它「想要」的
-                // 寬度渲染，金額一長就把整張 sheet 往外撐寬，「分類／備註／日期」的標籤
-                // 被推出左邊界（驗收退回 BUG-4）。拿掉 fixedSize 讓它服從父層給的寬度，
-                // 加 minimumScaleFactor 讓長數字用縮小字級表示而不是撐版；
-                // amountText 另外設輸入長度上限（12 位數，含千萬級以上台幣金額仍綽綽有餘），
-                // 兩者一起防線，單靠縮放字級在極端輸入下仍可能小到看不清。
-                TextField("0", text: $draft.amountText)
-                    .font(MM.font(44, .heavy, relativeTo: .largeTitle))
-                    .foregroundStyle(draft.isIncome ? MM.income : MM.textPrimary)
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-                    .focused($amountFocused)
-                    .onChange(of: draft.amountText) { _, newValue in
-                        if newValue.count > 12 {
-                            draft.amountText = String(newValue.prefix(12))
-                        }
-                        // 一旦開始輸入就收掉提示，不用等到金額有效才消失（規格 §2.3）。
-                        if showAmountHint, !newValue.isEmpty {
-                            showAmountHint = false
-                        }
-                    }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .mmCard(padding: 22)
-    }
-
     private var categoryPicker: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(text: "分類")
@@ -886,10 +901,11 @@ struct EntrySheet: View {
     /// 「未填金額」警示，整批存檔的門檻交給 `multiSaveBar` 的 `disabled` 條件把關，
     /// 不在這裡重複擋（規格 §3.3）。
     private var isEntrySaveDisabled: Bool {
-        editingCardIndex == nil && draft.amount == nil
+        editingCardIndex == nil && draft.twdAmount == nil
     }
 
     private func handleEntrySave() {
+        amountFocused = false
         if let index = editingCardIndex {
             multiDrafts?[index] = draft
             editingCardIndex = nil
@@ -899,22 +915,34 @@ struct EntrySheet: View {
     }
 
     private func save() {
-        guard let amount = draft.amount else { return }
+        guard case .success(let saved) = draft.amountInput.savedAmount() else { return }
+        amountFocused = false
         switch mode {
         case .voice, .manual:
             let expense = Expense(
-                amount: amount,
+                amount: saved.twdAmount,
                 category: draft.isIncome ? .income : draft.category,
                 note: draft.note,
                 date: draft.date,
                 isIncome: draft.isIncome,
-                transcript: draft.transcript
+                transcript: draft.transcript,
+                originalAmount: saved.originalAmount,
+                originalCurrencyCode: saved.originalCurrencyCode,
+                exchangeRate: saved.exchangeRate
             )
             context.insert(expense)
         case .edit(let expense):
             // 寫回既有 Expense，不新建。`transcript` 不動——原話永遠不動，
             // 手動修正跟「重新解析」共用同一條原則（階段2-3規格 §1）。
-            expense.amount = amount
+            // 金額四個欄位整組覆寫（基準是台幣時韓元原額／代碼／匯率寫回 nil）；
+            // 但數字沒被動過就沿用存下的值，不重算（規格 §3.7）。
+            let untouched = CurrencyAmountInput(expense: expense).savedAmount() == .success(saved)
+            if !untouched {
+                expense.amount = saved.twdAmount
+                expense.originalAmount = saved.originalAmount
+                expense.originalCurrencyCode = saved.originalCurrencyCode
+                expense.exchangeRate = saved.exchangeRate
+            }
             expense.category = draft.isIncome ? .income : draft.category
             expense.note = draft.note
             expense.date = draft.date
@@ -946,10 +974,16 @@ struct EntrySheet: View {
                 Text("記好了！")
                     .font(MM.font(24, .bold, relativeTo: .title2))
                     .foregroundStyle(MM.textPrimary)
-                Text("\(draft.isIncome ? "收入" : "支出") $\(draft.amountText)")
+                Text("\(draft.isIncome ? "收入" : "支出") $\(Money.string(draft.twdAmount ?? 0))")
                     .font(MM.font(17, .semibold, relativeTo: .headline))
                     .monospacedDigit()
                     .foregroundStyle(draft.isIncome ? MM.income : MM.expense)
+                if let original = originalLabel(draft) {
+                    Text("原額 \(original)")
+                        .font(MM.font(13, .medium, relativeTo: .footnote))
+                        .monospacedDigit()
+                        .foregroundStyle(MM.textSecondary)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -961,5 +995,6 @@ struct EntrySheet: View {
         .sheet(isPresented: .constant(true)) {
             EntrySheet(mode: .manual)
         }
+        .environment(ExchangeRateStore())
         .modelContainer(PreviewData.container)
 }
